@@ -12,8 +12,12 @@ type Changed = { from: string; to: string; files: FileStat[] };
 /** a profile's own tuning (from reid.json) or this chat's changes over it: `reid --stream --with` */
 type Tune = { model?: string; effort?: string; mcp_off?: string[]; plugins?: Record<string, boolean> };
 type Tuning = { own: Tune; models: string[]; efforts: string[]; mcp: string[]; plugins: { id: string; on: boolean }[] };
+/** a chat's sidecar, as the history sidebar lists it */
+type Row = { id: string; title: string; folder: string; updated: string; turns: number; engines: string[]; profile: string; sids: Record<string, string> };
+type Replay = { chat: string; meta: Row; records: Ev[] };
 
-const id = Number(new URLSearchParams(location.search).get("id"));
+const params = new URLSearchParams(location.search);
+const id = Number(params.get("id"));
 const win = getCurrentWindow();
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.getElementById(s) as T;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
@@ -32,8 +36,12 @@ const engines: Record<string, string> = {};
 let cur = "";
 /** each profile's session in this window: the next turn with it continues that one */
 const sids: Record<string, string> = {};
-/** this window's chat transcript (reid --stream --chat): a switch carries it into the next engine */
-const chatId = crypto.randomUUID();
+/** this window's chat transcript (reid --stream --chat): a switch carries it into the next engine. A
+ *  reload keeps it, and the history sidebar can open another one, by its id in the URL. */
+let chatId = params.get("chat") || crypto.randomUUID();
+function inUrl(): void {
+  try { history.replaceState(null, "", `?id=${id}&chat=${chatId}`); } catch { /* about:blank in a test */ }
+}
 let turns = 0, readOnly = false, running = false, began = 0, tick = 0;
 let context: number | null | undefined, cost = 0;
 /** the thread's token counts so far, when the engine reports them (Codex does; null otherwise, never zeros) */
@@ -326,6 +334,131 @@ function sideContext(): void {
   $("context").replaceChildren(...rows);
 }
 
+// ------------------------------------------------------------- history ---
+/** Past chats: the current folder's first, then the rest. Click one to replay it in this window. */
+async function sideHistory(): Promise<void> {
+  const box = $("history");
+  const { chats } = await invoke<{ chats: Row[] }>("chat_history").catch(() => ({ chats: [] as Row[] }));
+  if (!chats.length) {
+    box.replaceChildren(el("div", "kv", "No past chats yet."));
+    return;
+  }
+  const here = chats.filter((r) => r.folder === info.folder);
+  const rest = chats.filter((r) => r.folder !== info.folder);
+  box.replaceChildren(...[...here, ...rest].map(historyRow));
+}
+
+function historyRow(r: Row): HTMLElement {
+  const row = el("div", r.id === chatId ? "row sel" : "row");
+  row.tabIndex = 0;
+  const detail = [String(r.turns), ...(r.engines ?? [])].join(" · ");
+  row.append(el("span", "h", r.title || "(no title)"), el("span", "r t3", detail));
+  const del = el("button", "del", "×");
+  del.title = "delete this chat";
+  del.onclick = (ev) => { ev.stopPropagation(); confirmDelete(row, r); };
+  row.append(del);
+  row.onclick = () => { if (r.id !== chatId) void openChat(r.id); };
+  return row;
+}
+
+/** delete is a second click, with keep beside it (the profile delete's pattern) */
+function confirmDelete(row: HTMLElement, r: Row): void {
+  const keep = el("button", "mini", "keep");
+  keep.onclick = (ev) => { ev.stopPropagation(); void sideHistory(); };
+  const yes = el("button", "mini danger", "delete");
+  yes.onclick = async (ev) => {
+    ev.stopPropagation();
+    await invoke("chat_delete", { id, chat: r.id }).catch(() => {});
+    if (r.id === chatId) newChat();
+    void sideHistory();
+  };
+  row.replaceChildren(el("span", "h", `Delete "${r.title || r.id}"?`), keep, yes);
+}
+
+function newChat(): void {
+  chatId = crypto.randomUUID();
+  inUrl();
+  for (const profile of Object.keys(sids)) delete sids[profile];
+  turns = 0;
+  col.replaceChildren();
+  empty();
+  sideSessions();
+  sideHistory();
+  sideContext();
+  primary();
+  bar();
+  field.focus();
+}
+
+function empty(): void {
+  col.replaceChildren(el("div", "empty", `${info.shown} · ask ${cur} anything. Turns make edits, or only read with read-only on; open terminal for shell and tests.`));
+}
+
+function historyDivider(from: string, to: string): HTMLElement {
+  const d = el("div", "switch");
+  d.append(el("span", "", `switch · ${engine(from)} → ${engine(to)}`), el("span", "t3", "·"), el("span", "t3", "from history"));
+  return d;
+}
+
+async function openChat(chat: string): Promise<void> {
+  try {
+    replay(await invoke<Replay>("chat_replay", { id, chat }));
+  } catch (e) {
+    showNote("history", `Couldn't open that chat: ${String(e)}`, []);
+  }
+}
+
+/** Fill the stream from a chat's transcript; its sidecar brings the engine sessions back. */
+function replay(r: Replay): void {
+  chatId = r.chat;
+  inUrl();
+  for (const profile of Object.keys(sids)) delete sids[profile];
+  Object.entries(r.meta.sids ?? {}).forEach(([profile, sid]) => { if (sid) sids[profile] = String(sid); });
+  turns = 0;
+  clearNote();
+  col.replaceChildren();
+  let last = "";
+  for (const rec of r.records) {
+    if (rec.role === "user") {
+      turns++;
+      const a = el("div", "ask");
+      a.append(el("span", "who", `${rec.profile} · ${rec.engine} ›`), el("span", "q", String(rec.text ?? "")));
+      col.append(a);
+    } else if (rec.role === "assistant") {
+      const name = String(rec.engine ?? "");
+      if (last && last !== name) col.append(historyDivider(last, name));
+      last = name;
+      const reply = el("div", "reply");
+      const tools = el("div", "tools");
+      for (const part of (rec.parts ?? []) as { text?: string; tool?: string; summary?: string }[]) {
+        if (part.text && part.text.trim()) {
+          const text = el("div", "text");
+          text.innerHTML = md(part.text.trim());
+          reply.append(text);
+        } else if (part.tool) {
+          const line = el("div", "tool");
+          line.append(el("b", "", part.tool.toLowerCase()), el("span", "", part.summary ?? ""));
+          addTool(tools, line);
+        }
+      }
+      if (tools.childElementCount) reply.append(tools);
+      col.append(reply);
+    }
+  }
+  const lastProfile = String(r.meta.profile ?? "");
+  if (lastProfile && engines[lastProfile]) {
+    cur = lastProfile;
+    pick.value = cur;
+  } else if (lastProfile) {
+    showNote(`profile ${lastProfile} deleted`, "Pick a profile to continue; the switch carries this chat.", []);
+  }
+  sideSessions();
+  sideContext();
+  primary();
+  bar();
+  stream.scrollTop = stream.scrollHeight;
+}
+
 // ------------------------------------------------------------ tuning (2C) ---
 /** what this chat changed per profile; the panel's choices per profile */
 const tunes: Record<string, Tune> = {}, tunings: Record<string, Tuning> = {};
@@ -495,6 +628,7 @@ async function finish(m: Extract<Out, { kind: "exit" }>, turnRo: boolean): Promi
   running = false;
   sideSessions();
   sideContext();
+  sideHistory();
   primary();
   bar();
   field.focus();
@@ -527,7 +661,12 @@ $("term").onclick = () => invoke("chat_terminal", { id, profile: pickedProfile()
   cur = info.profile;
   pick.value = cur;
   document.title = `chat · ${info.shown}`;
-  col.append(el("div", "empty", `${info.shown} · ask ${cur} anything. Turns make edits, or only read with read-only on; open terminal for shell and tests.`));
+  inUrl();
+  const asked = params.get("chat");
+  const opened = asked ? await invoke<Replay>("chat_replay", { id, chat: asked }).catch(() => null) : null;
+  if (opened) replay(opened);
+  else empty();
+  sideHistory();
   sideSessions();
   sideContext();
   primary();
@@ -537,12 +676,14 @@ $("term").onclick = () => invoke("chat_terminal", { id, profile: pickedProfile()
 
 // rs\tests\chat_flow.py drives and reads the window through this
 (window as unknown as { __chat: object }).__chat = {
-  state: () => ({ cur, sids: { ...sids }, turns, running, readOnly, context, note: note.hidden ? "" : note.textContent,
+  state: () => ({ cur, sids: { ...sids }, turns, running, readOnly, context, chat: chatId, note: note.hidden ? "" : note.textContent,
                   primary: go.textContent, picked: pickedProfile() }),
   type: (s: string) => { field.value = s; primary(); },
   pick: (p: string) => { pick.value = p; primary(); },
   readOnly: (on: boolean) => setReadOnly(on),
   tunes: () => JSON.parse(JSON.stringify(tunes)),
   click: (sel: string) => (document.querySelector(sel) as HTMLElement | null)?.click(),
+  open: (chat: string) => openChat(chat),
+  history: () => [...document.querySelectorAll("#history .row")].map((row) => (row as HTMLElement).textContent ?? ""),
   md,
 };

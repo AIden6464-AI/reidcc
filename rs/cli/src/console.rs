@@ -118,7 +118,7 @@ pub fn getwch() -> u16 {
         if unsafe { ReadConsoleInputW(h, &mut rec, 1, &mut n) } == 0 || n == 0 {
             break 0xffff; // WEOF
         }
-        if rec.EventType as u32 == KEY_EVENT as u32 {
+        if rec.EventType as u32 == KEY_EVENT {
             let k = unsafe { rec.Event.KeyEvent };
             if k.bKeyDown != 0 {
                 let c = unsafe { k.uChar.UnicodeChar };
@@ -155,7 +155,7 @@ pub fn kbhit() -> bool {
         return false;
     }
     buf[..n as usize].iter().any(|r| {
-        r.EventType as u32 == KEY_EVENT as u32 && {
+        r.EventType as u32 == KEY_EVENT && {
             let k = unsafe { r.Event.KeyEvent };
             k.bKeyDown != 0 && (unsafe { k.uChar.AsciiChar } != 0 || extended(&k).is_some())
         }

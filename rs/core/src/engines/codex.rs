@@ -1,8 +1,9 @@
 //! Codex: the command for a Codex profile, its sign-in (codex login or a codex\*.toml provider
 //! file) and its persona + memory prompt file (vision\SPEC-codex-signin-persona.md).
 
-use super::{apply_env, io, is_claude_model, need, Launch};
-use crate::{err, environ, memory, on, on_by_default, py, pyjson, show_path, text, Ctx, Env, Obj, R};
+use super::{apply_env, io, is_claude_model, need, Launch, LineParser};
+use crate::stream::{summary, text_of, tool_output, unwrap_shell, Event, EngineError, Tokens, Turn};
+use crate::{err, environ, memory, on, on_by_default, json, py, show_path, text, Ctx, Env, Obj, R};
 use serde_json::{Number, Value};
 use std::collections::HashSet;
 use std::io::Read;
@@ -18,7 +19,7 @@ pub const INLINE_LIMIT: usize = 24000;
 /// Reidcc in a Codex session: its status line (Codex only takes its own items) and our tab title.
 pub fn ui_settings() -> [String; 2] {
     let items = Value::Array(STATUS_LINE.iter().map(|s| Value::String(s.to_string())).collect());
-    [format!("tui.status_line={}", pyjson::dumps_compact(&items)), "tui.terminal_title=[]".into()]
+    [format!("tui.status_line={}", json::compact(&items)), "tui.terminal_title=[]".into()]
 }
 
 /// codex.exe and the environment the npm wrapper would set. Never the npm .cmd shim: batch files
@@ -65,7 +66,7 @@ pub fn run_capture(argv: &[String], env: &Env, cwd: Option<&str>, timeout: Durat
     use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW); // CREATE_NO_WINDOW
     if let Some(c) = cwd.filter(|c| !c.is_empty()) {
         cmd.current_dir(c);
     }
@@ -139,7 +140,7 @@ pub fn login_store(ctx: &Ctx, status: &str) {
 // ----------------------------------------------------------------- toml ---
 /// JSON strings are TOML basic strings, except TOML also forbids a raw DEL.
 pub fn toml_str(s: &str) -> String {
-    pyjson::quote(s, false).replace('\x7f', "\\u007f")
+    json::quote(s).replace('\x7f', "\\u007f")
 }
 
 pub(crate) fn toml_key(k: &str) -> String {
@@ -201,7 +202,8 @@ fn toml_py_str(v: &toml::Value) -> String {
 
 /// A codex\*.toml sign-in file -> (["key=value", ...] for -c, env). Tables become dotted keys so
 /// they merge into Reid's Codex config instead of replacing it; [env] goes into the environment.
-pub fn provider(path: &str) -> R<(Vec<(String, String)>, Vec<(String, String)>)> {
+pub type Pairs = Vec<(String, String)>;
+pub fn provider(path: &str) -> R<(Pairs, Pairs)> {
     let raw = std::fs::read(path).map_err(io)?;
     // The wording is toml's, not tomllib's (a known stage-0 gap); the location matches Python's.
     let located = |s: &str, e: toml::de::Error| match e.span() {
@@ -317,7 +319,7 @@ fn base_prompt(ctx: &Ctx, exe: &str, env: &Env, pre: &[String], cwd: Option<&str
     let key_src = Value::Array(vec![Value::from(meta.len()), Value::Number(Number::from_f64(mtime)?),
                                     Value::Array(pre.iter().map(|s| Value::String(s.clone())).collect()), conf_m,
                                     Value::String(home.clone())]);
-    let key = &py::sha1_hex(&pyjson::dumps(&key_src, None, true))[..16];
+    let key = &py::sha1_hex(&json::compact(&key_src))[..16];
     let dir = py::join(&ctx.codex_dir, &["prompts"]);
     let cache = py::join(&dir, &[&format!(".base-{key}.md")]);
     if py::exists(&cache) {
@@ -327,7 +329,7 @@ fn base_prompt(ctx: &Ctx, exe: &str, env: &Env, pre: &[String], cwd: Option<&str
     argv.extend(pre.iter().cloned());
     argv.extend(["debug".into(), "prompt-input".into()]);
     let (code, out, _) = run_capture(&argv, env, cwd, Duration::from_secs(10))?;
-    let items = if code == 0 { pyjson::loads(&out).ok()? } else { Value::Array(vec![]) };
+    let items = if code == 0 { json::load(&out).ok()? } else { Value::Array(vec![]) };
     let mut base = None;
     for it in items.as_array().into_iter().flatten() {
         if it.get("type").and_then(Value::as_str) == Some("message") && it.get("role").and_then(Value::as_str) == Some("developer") {
@@ -379,11 +381,46 @@ pub fn thread_exists(env: &Env, id: &str) -> bool {
     !id.is_empty() && thread_files(env).iter().any(|p| p.to_string_lossy().ends_with(&format!("-{id}.jsonl")))
 }
 
+/// `sessions\YYYY\MM\DD` for a day `back` days from today (local, as Codex names them).
+fn day_dir(env: &Env, back: i64) -> PathBuf {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut st) };
+    // civil date -> days since 1970-01-01 and back (Howard Hinnant), so month and year ends just work
+    let (y, m, d) = (st.wYear as i64, st.wMonth as i64, st.wDay as i64);
+    let z = days_from_civil(y, m, d) - back + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    PathBuf::from(py::join(&codex_home(env), &["sessions", &format!("{year:04}"), &format!("{month:02}"), &format!("{day:02}")]))
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// The thread a running Codex writes: a thread file changed since `since` and held open by `root` or a
 /// process under it, so two windows in one folder each find their own (never "the newest thread").
 /// Subagent threads (guardian…) are skipped. `skip` keeps files already known to be someone else's.
 pub fn thread_of(env: &Env, root: u32, since: SystemTime, skip: &mut HashSet<PathBuf>) -> Option<String> {
-    for p in thread_files(env) {
+    // today and yesterday only: a session's thread file is created when it starts, and this looks while
+    // it runs, so a window left open for days is the one case it would miss (SPEC-0.2.7 4.3c)
+    let recent: Vec<PathBuf> = [0, 1].iter().map(|back| day_dir(env, *back)).filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten()
+        .map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("rollout-") && n.ends_with(".jsonl") }))
+        .collect();
+    for p in recent {
         if skip.contains(&p) || std::fs::metadata(&p).and_then(|m| m.modified()).map_or(true, |m| m < since) {
             continue;
         }
@@ -421,7 +458,7 @@ pub fn thread_left(env: &Env, cwd: &str, since: SystemTime) -> Option<String> {
 fn session_meta(path: &Path) -> Option<Value> {
     let mut first = String::new();
     let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(std::fs::File::open(path).ok()?), &mut first);
-    pyjson::loads(&first).ok()?.get("payload").cloned()
+    json::load(&first).ok()?.get("payload").cloned()
 }
 
 /// {"source": {"subagent": …}}: a helper thread (guardian…), not the session's own.
@@ -471,7 +508,7 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
         env.extend(wrapper);
         let (pairs, penv) = provider(&need(ctx, name, &settings, "sign-in file")?)?;
         for (k, v) in pairs {
-            if !(!model.is_empty() && k == "model") {
+            if model.is_empty() || k != "model" {
                 pre.extend(["-c".into(), format!("{k}={v}")]); // the profile's own model wins
             }
         }
@@ -502,7 +539,7 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
         if prepare {
             let persona = if ppath.is_empty() { String::new() } else { py::read_text(&ppath, false).map_err(crate::ReidError)? };
             let mut body = format!("{}\n", (persona.clone() + &memory::memory_block(ctx, cfg, prof).map_err(io)?).trim_matches('\n'));
-            if !(!persona.is_empty() && text(prof, "mode") == "replace") {
+            if persona.is_empty() || text(prof, "mode") != "replace" {
                 // add mode: Codex's own prompt first, untouched, then the persona and memory
                 let mut pa = pre.clone();
                 pa.extend(config_args(&args));
@@ -551,5 +588,144 @@ mod tests {
         write("t-mine-too", &work, "\"cli\"");
         assert_eq!(thread_left(&env, &work, since), None);
         let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+// ---------------------------------------------------------------- engine ---
+/// What the rest of Reidcc asks for (`engines::Engine`).
+pub static ENGINE: Codex = Codex;
+pub struct Codex;
+
+impl super::Engine for Codex {
+    fn name(&self) -> &'static str {
+        "codex"
+    }
+
+    fn tool(&self) -> &'static str {
+        "Codex"
+    }
+
+    fn build(&self, ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, prepare: bool) -> R<Launch> {
+        build(ctx, cfg, name, prof, extra, cwd, prepare)
+    }
+
+    fn exists(&self, env: &Env, _cwd: &str, id: &str) -> bool {
+        thread_exists(env, id)
+    }
+
+    fn stream_args(&self, _prof: &Obj, turn: &Turn, own: &[String], launch: &mut Launch, resume: Option<&str>) -> Option<String> {
+        let argv = &mut launch.argv;
+        argv.extend(["exec", "--json", "--skip-git-repo-check"].map(String::from));
+        let sandbox = if turn.mode == crate::stream::Mode::ReadOnly {
+            Some("read-only")
+        } else if own.iter().any(|arg| self.own_guard(arg)) {
+            None // the profile chose its own
+        } else {
+            Some("workspace-write")
+        };
+        if let Some(sandbox) = sandbox {
+            argv.extend(["-c".into(), format!("sandbox_mode=\"{sandbox}\"")]);
+        }
+        if turn.mode == crate::stream::Mode::ReadOnly {
+            // with approvals on, Codex's auto-reviewer can wave a patch past the read-only sandbox
+            argv.extend(["-c".into(), "approval_policy=\"never\"".into()]);
+        }
+        if let Some(id) = resume {
+            argv.extend(["resume".into(), id.into()]);
+        }
+        argv.push("-".into()); // the prompt comes on stdin
+        resume.map(String::from)
+    }
+
+    fn session_resume(&self, _prof: &Obj, _extra: &[String], launch: &mut Launch, _cwd: &str, resume: Option<&str>) -> (Option<String>, String) {
+        let mut note = String::new();
+        let mut sid = None;
+        if let Some(r) = resume {
+            // right after codex.exe, so the profile's own flags go to the resumed session
+            let known = r != "-c" && thread_exists(&launch.env, r);
+            launch.argv.splice(1..1, ["resume".to_string(), if known { r.into() } else { "--last".into() }]);
+            if known {
+                sid = Some(r.to_string());
+            } else if r != "-c" {
+                note = "That Codex session isn't there any more, so this continues the last one in this folder.".into();
+            }
+        }
+        (sid, note)
+    }
+
+    fn parser(&self) -> Box<dyn LineParser> {
+        Box::new(Lines::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        vec![] // Codex's models come from the other profiles that use it
+    }
+
+    fn own_guard(&self, arg: &str) -> bool {
+        let arg = arg.to_lowercase();
+        arg.contains("dangerously") || arg.contains("sandbox") || arg.contains("approval")
+            || ["--yolo", "--full-auto", "-s", "-a"].contains(&arg.as_str())
+    }
+
+    fn back(&self) -> &'static str {
+        "codex · /quit comes back here"
+    }
+}
+
+/// `codex exec --json` lines.
+#[derive(Default)]
+struct Lines {
+    /// the ids of the turn's tool calls, in order
+    tools: Vec<String>,
+}
+
+impl LineParser for Lines {
+    fn line(&mut self, json: &Value) -> Vec<Event> {
+        let item = &json["item"];
+        let kind = (json["type"].as_str().unwrap_or_default(), item["type"].as_str().unwrap_or_default());
+        if matches!(kind, ("item.started", "command_execution" | "file_change" | "mcp_tool_call") | ("item.completed", "web_search")) {
+            self.tools.push(text_of(&item["id"])); // every tool call, so an output's place counts right
+        }
+        let event = match kind {
+            ("thread.started", _) => Event::Started { session_id: text_of(&json["thread_id"]) },
+            ("item.completed", "agent_message") => Event::TextDelta { text: text_of(&item["text"]) },
+            ("item.started", "command_execution") => Event::ToolCall {
+                name: "shell".into(),
+                summary: summary(&Value::String(unwrap_shell(&text_of(&item["command"])))),
+            },
+            ("item.started", "file_change") => Event::ToolCall {
+                name: "patch".into(),
+                summary: item["changes"].as_array().into_iter().flatten()
+                    .map(|change| format!("{} {}", text_of(&change["kind"]), text_of(&change["path"]))).collect::<Vec<_>>().join(", "),
+            },
+            ("item.started", "mcp_tool_call") => Event::ToolCall {
+                name: format!("{}.{}", text_of(&item["server"]), text_of(&item["tool"])),
+                summary: summary(&item["arguments"]),
+            },
+            ("item.completed", "web_search") => Event::ToolCall { name: "web_search".into(), summary: text_of(&item["query"]) },
+            ("item.completed", "command_execution") => {
+                return tool_output(&self.tools, &text_of(&item["id"]), &text_of(&item["aggregated_output"])).into_iter().collect()
+            }
+            // exec --json has token counts (the thread's total so far), but no context window or cost
+            ("turn.completed", _) => Event::Usage { context_pct: None, cost_usd: None, tokens: Tokens::from_codex(&json["usage"]) },
+            ("turn.failed", _) => Event::Error(EngineError::Engine { message: text_of(&json["error"]["message"]) }),
+            ("error", _) => Event::Error(EngineError::Engine { message: text_of(&json["message"]) }),
+            _ => return vec![],
+        };
+        vec![event]
+    }
+}
+
+#[cfg(test)]
+mod day_tests {
+    use super::days_from_civil;
+
+    #[test]
+    fn civil_days_run_from_the_epoch_and_cross_month_and_year_ends() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 2, 29), 11016);
+        assert_eq!(days_from_civil(2026, 11, 28), 20785);
+        assert_eq!(days_from_civil(2027, 1, 1), 20819);
+        assert_eq!(days_from_civil(2026, 3, 1) - 1, days_from_civil(2026, 2, 28), "the day before March 1");
     }
 }

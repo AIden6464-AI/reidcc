@@ -328,13 +328,13 @@ fn go_now(app: &AppHandle, st: &App, sessions: &session::Sessions, resume: bool,
     let mut cwd = m.real_folder();
     let prof = profiles(&cfg).get(&name).and_then(Value::as_object).cloned().unwrap_or_default();
     let engine = match prof.get("engine") {
-        Some(v) if reidcc::pyjson::truthy(v) => reidcc::pyjson::py_str(v),
+        Some(v) if reidcc::json::truthy(v) => reidcc::json::text(v),
         _ => "claude".into(),
     };
     let say = |m: &mut Model, text: &str, kind: &str, actions: Vec<(String, String)>, seconds: Option<f64>| {
         m.ops.push(Op::Say { text: text.into(), kind: kind.into(), actions, seconds, focus: None });
     };
-    if is_codex(&prof) && !reidcc::on(&prof, "settings").is_some() && codex::login_cached(&m.ctx).as_deref() == Some("not signed in") {
+    if is_codex(&prof) && reidcc::on(&prof, "settings").is_none() && codex::login_cached(&m.ctx).as_deref() == Some("not signed in") {
         // signed in from a terminal since? (about a second, so without the lock: clicks keep working)
         let home = m.ctx.home.clone();
         drop(m);
@@ -346,13 +346,13 @@ fn go_now(app: &AppHandle, st: &App, sessions: &session::Sessions, resume: bool,
         m.login_done();
     }
     if resume {
-        let last = reidcc::load_state(&m.ctx).get("last").cloned().filter(reidcc::pyjson::truthy);
+        let last = reidcc::load_state(&m.ctx).get("last").cloned().filter(reidcc::json::truthy);
         let Some(last) = last else {
             say(&mut m, "Nothing to resume yet.", "info", vec![], Some(4.0));
             return ops(&mut m);
         };
-        if let Some(c) = last.get("cwd").filter(|c| reidcc::pyjson::truthy(c)) {
-            cwd = reidcc::pyjson::py_str(c);
+        if let Some(c) = last.get("cwd").filter(|c| reidcc::json::truthy(c)) {
+            cwd = reidcc::json::text(c);
         }
     }
     if !py::isdir(&cwd) {
@@ -376,7 +376,7 @@ fn go_now(app: &AppHandle, st: &App, sessions: &session::Sessions, resume: bool,
     let title = format!("{engine} · {name}");
     let sub = reidcc::show_path(&cwd);
     // vision v1 §2: a Reidcc session window by default; "open_in": "terminal" keeps Windows Terminal
-    let open_in = cfg.get("open_in").map(reidcc::pyjson::py_str).unwrap_or_default();
+    let open_in = cfg.get("open_in").map(reidcc::json::text).unwrap_or_default();
     if open_in != "terminal" {
         let info = session::Info { engine: engine.clone(), profile: name.clone(), folder: sub.clone(),
                                    persona: reidcc::profile::persona_name(&prof), elapsed_ms: 0 };
@@ -522,7 +522,7 @@ fn main() {
     let cwd = args.iter().position(|a| a == "--cwd").and_then(|i| args.get(i + 1)).cloned();
     let state = reidcc::load_state(&ctx);
     let recents: Vec<String> = match state.get("recent_dirs") {
-        Some(Value::Array(a)) => a.iter().map(reidcc::pyjson::py_str).filter(|d| py::isdir(d)).collect(),
+        Some(Value::Array(a)) => a.iter().map(reidcc::json::text).filter(|d| py::isdir(d)).collect(),
         _ => vec![],
     };
     let start = match (&cwd, recents.first()) {
@@ -578,7 +578,7 @@ fn main() {
             let _ = sizes::MAIN.set((1000.0, (h + bar) as f64));
             let _ = sizes::MAIN_MIN.set((960.0, (820.min(h) + bar) as f64));
             // Settings → start size (reid.json "start_size"); the page lays itself out for whatever size it gets
-            let start = app.state::<App>().m.lock().unwrap().cfg().and_then(|c| c.get("start_size").map(reidcc::pyjson::py_str));
+            let start = app.state::<App>().m.lock().unwrap().cfg().and_then(|c| c.get("start_size").map(reidcc::json::text));
             let (ww, wh) = match sizes::start_size(&start.unwrap_or_default()) {
                 "medium" => (sizes::MEDIUM.0 as i32, (sizes::MEDIUM.1 as i32).min(sh - 140)),
                 "small" => (sizes::SMALL.0 as i32, sizes::SMALL.1 as i32),
@@ -618,7 +618,8 @@ fn main() {
             update::update_check, settings::settings_get, settings::settings_set, settings::settings_plugins, settings::settings_open, settings::settings_change,
             panel::panel, panel::launcher_control, session::sess_back, session::sess_shrink,
             chat::chat_open, chat::chat_info, chat::chat_send, chat::chat_stop, chat::chat_changed, chat::chat_file_diff,
-            chat::chat_holder, chat::chat_terminal, chat::chat_focus, chat::chat_handoff, chat::chat_tuning
+            chat::chat_holder, chat::chat_terminal, chat::chat_focus, chat::chat_handoff, chat::chat_tuning,
+            chat::chat_history, chat::chat_replay, chat::chat_delete
         ])
         .run(tauri::generate_context!())
         .expect("Reidcc couldn't start");

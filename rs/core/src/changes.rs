@@ -22,7 +22,7 @@ fn git(folder: &str, index: Option<&str>, args: &[&str]) -> Option<String> {
     use std::os::windows::process::CommandExt;
     let mut c = Command::new("git");
     c.args(["-c", "core.quotepath=off", "-C", folder]).args(args)
-        .stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(0x0800_0000);
+        .stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     if let Some(i) = index {
         c.env("GIT_INDEX_FILE", i);
     }

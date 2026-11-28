@@ -168,10 +168,22 @@ pub fn file_holders(path: &str) -> Vec<u32> {
         let p = wide(path);
         let files = [p.as_ptr()];
         if RmRegisterResources(h, 1, files.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) == 0 {
-            let mut infos: [RM_PROCESS_INFO; 8] = std::mem::zeroed();
-            let (mut need, mut n, mut why) = (0u32, infos.len() as u32, 0u32);
-            if RmGetList(h, &mut need, &mut n, infos.as_mut_ptr(), &mut why) == 0 {
-                out = infos[..n as usize].iter().map(|i| i.Process.dwProcessId).collect();
+            // the first call asks how many slots are needed; ERROR_MORE_DATA means `need` grew between
+            // the ask and the list, so grow and ask again (SPEC-0.2.7 4.3e). Three tries is plenty.
+            let mut need = 0u32;
+            let mut why = 0u32;
+            for _ in 0..3 {
+                let count = need.max(8) as usize;
+                let mut infos: Vec<RM_PROCESS_INFO> = (0..count).map(|_| std::mem::zeroed()).collect();
+                let mut n = count as u32;
+                match RmGetList(h, &mut need, &mut n, infos.as_mut_ptr(), &mut why) {
+                    0 => {
+                        out = infos[..n as usize].iter().map(|i| i.Process.dwProcessId).collect();
+                        break;
+                    }
+                    windows_sys::Win32::Foundation::ERROR_MORE_DATA => continue,
+                    _ => break,
+                }
             }
         }
         RmEndSession(h);
@@ -243,7 +255,9 @@ pub fn ignore_ctrl_c_while(on: bool) {
 // ------------------------------------------------------------------ job ---
 /// Put a suspended process in a kill-on-close Job Object, then resume it. mitmdump.exe starts
 /// python.exe; starting suspended means that child is born in the job too. Returns the job.
-pub fn job_kill_on_close(process: HANDLE) -> Option<HANDLE> {
+/// # Safety
+/// `process` must be a live process handle; the job owns the process tree from here on.
+pub unsafe fn job_kill_on_close(process: HANDLE) -> Option<HANDLE> {
     use windows_sys::Win32::System::JobObjects::*;
     #[link(name = "ntdll")]
     extern "system" {
@@ -268,7 +282,9 @@ pub fn job_kill_on_close(process: HANDLE) -> Option<HANDLE> {
     job
 }
 
-pub fn job_kill(job: HANDLE) {
+/// # Safety
+/// `job` must be a job handle from `job_kill_on_close`, and not used again after this.
+pub unsafe fn job_kill(job: HANDLE) {
     use windows_sys::Win32::System::JobObjects::TerminateJobObject;
     unsafe {
         TerminateJobObject(job, 0);
@@ -299,4 +315,28 @@ pub fn startfile(path: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let (op, p) = (wide("open"), wide(path));
     unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), p.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+}
+
+/// End a process and everything under it, the way closing a Windows Terminal tab does. Used wherever
+/// Reidcc has to take an engine down with its parent (SPEC-0.2.7 4.3: one copy, not three).
+pub fn kill_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()])
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
+#[cfg(test)]
+mod holder_tests {
+    use super::file_holders;
+
+    #[test]
+    fn a_file_open_in_this_process_is_reported_by_restart_manager() {
+        let path = std::env::temp_dir().join(format!("reid_holders_{}.txt", std::process::id()));
+        let held = std::fs::File::create(&path).unwrap();
+        let holders = file_holders(&path.to_string_lossy());
+        assert!(holders.contains(&std::process::id()), "holders: {holders:?}");
+        drop(held);
+        let _ = std::fs::remove_file(path);
+    }
 }

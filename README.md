@@ -78,6 +78,13 @@ the next engine carries the whole conversation into a session of its own and ans
 said so far, with tool calls and the end of their output. **open terminal** continues the same session in a
 session window. In a terminal: `reid --chat [profile]`.
 
+The chat window keeps every chat: its **history** sidebar lists this folder's past chats, and opening one
+replays its turns, tool lines and `switch →` dividers with the sessions it used. The chat's id is in the
+window's URL, so a reload brings it back; `×` deletes a chat with `keep` beside it, and a chat whose profile
+was deleted still replays. In a terminal, `reid chats` lists them and `reid --chat --resume <id|last>` opens
+one; in the chat view `ctrl+h` (on an empty composer), `ctrl+p` or `/history` opens the picker. Three or
+more tool calls in a row fold into `ran N commands`; `↵` on an empty composer shows them and their output.
+
 **tune**, beside the model, sets a profile's effort and turns single MCP servers and plugins off or on.
 In a chat, tune changes them for that chat only.
 
@@ -87,6 +94,8 @@ reid <profile> [args]     start that profile in the current folder
 reid --resume [profile]   resume the last session (Claude Code, Codex or OpenCode)
 reid --resume <profile> --id ID   resume that session, in this folder
 reid --chat [profile]     chat with Claude Code, Codex or OpenCode, in the terminal
+reid --chat --resume ID   reopen a chat (ID, or "last") with its turns and engine sessions
+reid chats                list past chats (id, title, folder, turns, engines)
 reid --dry <profile>      show the exact command without running it
 reid -l                   list profiles
 reid --edit / --mem       open reid.json / your memory file
@@ -124,7 +133,7 @@ cd ..; cargo build --release                  # reid.exe (terminal) + Reidcc.exe
 Run `rs\target\release\Reidcc.exe` or `reid.exe`. They use the same `%USERPROFILE%\Reidcc` folder
 as an installed copy (set `REIDCC_HOME` to use another). Tests: `cargo test --workspace` in `rs\`.
 
-This branch has what you need to use and build Reidcc. Specs, design docs, the Python original and
+This branch has what you need to use and build Reidcc. Specs, design docs, the Python art tools and
 the dev tools are on the [`dev`](https://github.com/AIden6464-AI/reidcc/tree/dev) branch, which is
 also where pull requests go.
 

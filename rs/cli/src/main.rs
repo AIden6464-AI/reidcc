@@ -16,7 +16,9 @@ const HELP: &str = r#"reid -- Reidcc, in the terminal.
     reid --resume [profile]   continue the last session (that profile, or the one it had)
     reid --resume <profile> --id ID   continue that session, in this folder
     reid -l                   list profiles
-    reid --chat [profile]     chat with Claude Code and Codex in this folder, in the terminal
+    reid --chat [profile]     chat with Claude Code, Codex or OpenCode in this folder, in the terminal
+    reid --chat --resume ID   reopen a chat (ID, or "last") with its turns and engine sessions
+    reid chats                list past chats (id, title, folder, turns, engines)
     reid --stream <profile> [--read-only] [--resume ID] [--with JSON] [--chat ID] [--switch-from P] PROMPT
                               one headless turn, its events as JSON lines
     reid --dry [profile]      print what would run, don't run it
@@ -114,7 +116,32 @@ fn run(ctx: &'static Ctx, mut args: Vec<String>) -> R<i32> {
         "--uninstall" => return Ok(install::uninstall(ctx)),
         "--update" => return Ok(install::update()),
         "--tui" => return Ok(tui::Tui::new(ctx, &py::getcwd(), "").run()),
-        "--chat" if args.len() <= 2 => return Ok(tui::Tui::new(ctx, &py::getcwd(), "").run_chat(args.get(1).map(String::as_str))),
+        "--chat" if args.get(1).map(String::as_str) == Some("--resume") => {
+            // reid --chat --resume ID (or "last"): the chat's turns, and the sessions its engines resumed
+            let which = args.get(2).map(String::as_str).filter(|id| !id.is_empty()).unwrap_or("last");
+            let chat = if which == "last" {
+                reidcc::transcript::chats(ctx).first().and_then(|c| c["id"].as_str().map(String::from))
+            } else if reidcc::locks::valid_id(which) {
+                Some(which.to_string())
+            } else {
+                return reidcc::err(format!("{which} isn't a chat id. See reid chats."));
+            };
+            let Some(chat) = chat.filter(|id| !reidcc::transcript::read(ctx, id).is_empty()) else {
+                return reidcc::err("There's no chat to reopen yet. Start one with reid --chat.");
+            };
+            return Ok(tui::Tui::new(ctx, &py::getcwd(), "").run_chat(None, Some(&chat)));
+        }
+        "--chat" if args.len() <= 2 => return Ok(tui::Tui::new(ctx, &py::getcwd(), "").run_chat(args.get(1).map(String::as_str), None)),
+        "chats" if args.len() == 1 => {
+            for chat in reidcc::transcript::chats(ctx) {
+                let engines = chat["engines"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).collect::<Vec<_>>().join(" · ");
+                let folder = chat["folder"].as_str().unwrap_or_default();
+                let folder = if folder.is_empty() { String::new() } else { format!(" · {}", py::basename(folder)) };
+                out!("{}  {}{}  · {} turns{}", chat["id"].as_str().unwrap_or_default(), chat["title"].as_str().unwrap_or_default(),
+                     folder, chat["turns"].as_u64().unwrap_or(0), if engines.is_empty() { String::new() } else { format!(" · {engines}") });
+            }
+            return Ok(0);
+        }
         "--gui" => return Ok(open_gui(reidcc::win::launched_from_terminal())),
         "--version" if args.len() == 1 => {
             out!("Reidcc {}", env!("CARGO_PKG_VERSION"));

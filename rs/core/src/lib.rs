@@ -1,6 +1,6 @@
 //! Reidcc's core: profiles, engines, memory, state and the proxy, reading and writing the same
 //! files as reid.py (vision\Spec\SPEC-rust-rewrite.md, stage 0). Python behaviour that shows in
-//! output is mirrored in `py` and `pyjson`.
+//! output is mirrored in `py`, `json`.
 
 pub mod changes;
 pub mod engines;
@@ -10,7 +10,7 @@ pub mod memory;
 pub mod profile;
 pub mod proxy;
 pub mod py;
-pub mod pyjson;
+pub mod json;
 pub mod session;
 pub mod stream;
 pub mod term;
@@ -113,7 +113,7 @@ impl Default for Ctx {
 
 /// reid.json as it is on disk, without load_config's first-run write or checks ({} if missing or bad).
 pub fn peek_config(ctx: &Ctx) -> Obj {
-    match py::read_text(&ctx.config, false).ok().and_then(|t| pyjson::loads(&t).ok()) {
+    match py::read_text(&ctx.config, false).ok().and_then(|t| json::load(&t).ok()) {
         Some(Value::Object(o)) => o,
         _ => Obj::new(),
     }
@@ -224,7 +224,7 @@ pub fn default_config() -> Value {
 /// json.dump(indent=2, ensure_ascii=False) to a temp file, then replace.
 pub fn save_json(path: &str, data: &Value) -> std::io::Result<()> {
     let tmp = format!("{path}.{}.tmp", std::process::id()); // per process: two writers never share a temp file
-    let written = py::write_text(&tmp, &pyjson::dumps(data, Some(2), false), false).and_then(|()| std::fs::rename(&tmp, path));
+    let written = py::write_text(&tmp, &json::pretty(data), false).and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp); // a refused swap must not leave reid.json.<pid>.tmp behind
     }
@@ -239,13 +239,13 @@ pub fn load_config(ctx: &Ctx) -> R<Obj> {
     }
     let bad = |e: String| ReidError(format!("reid.json has an error ({e}). Fix it, then try again."));
     let text = py::read_text(&ctx.config, false).map_err(bad)?;
-    let Value::Object(mut cfg) = pyjson::loads(&text).map_err(bad)? else {
+    let Value::Object(mut cfg) = json::load(&text).map_err(bad)? else {
         return Err(bad("it isn't an object".into()));
     };
-    let has = cfg.get("profiles").is_some_and(pyjson::truthy);
+    let has = cfg.get("profiles").is_some_and(json::truthy);
     match cfg.get("profiles") {
         Some(Value::Object(_)) | None => {}
-        Some(v) if !pyjson::truthy(v) => {}
+        Some(v) if !json::truthy(v) => {}
         _ => return Err(bad("profiles isn't an object".into())),
     }
     // every caller may then take a profile as an object (the TUI's prof_mut did, and panicked)
@@ -276,7 +276,7 @@ pub fn default_profile(cfg: &Obj) -> &str {
 }
 
 pub fn load_state(ctx: &Ctx) -> Obj {
-    py::read_text(&ctx.state, false).ok().and_then(|t| pyjson::loads(&t).ok())
+    py::read_text(&ctx.state, false).ok().and_then(|t| json::load(&t).ok())
         .and_then(|v| if let Value::Object(m) = v { Some(m) } else { None }).unwrap_or_default()
 }
 
@@ -333,7 +333,7 @@ fn remember_locked(ctx: &Ctx, name: &str, cwd: &str, sid: Option<&str>, engine: 
         "profile": name, "cwd": cwd, "sid": sid, "engine": engine, "at": now_iso()}));
     let mut dirs = vec![Value::String(cwd.into())];
     if let Some(Value::Array(old)) = st.get("recent_dirs") {
-        dirs.extend(old.iter().filter(|d| py::normcase(&pyjson::py_str(d)) != py::normcase(cwd)).cloned());
+        dirs.extend(old.iter().filter(|d| py::normcase(&json::text(d)) != py::normcase(cwd)).cloned());
     }
     dirs.truncate(10);
     st.insert("recent_dirs".into(), Value::Array(dirs));
@@ -363,7 +363,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 
 /// The update the launcher last saw, while it's still newer than this build.
 pub fn pending_update(ctx: &Ctx) -> Option<String> {
-    let v = load_state(ctx).get("update").map(pyjson::py_str)?;
+    let v = load_state(ctx).get("update").map(json::text)?;
     newer(&v, env!("CARGO_PKG_VERSION")).then_some(v)
 }
 
@@ -385,23 +385,23 @@ pub fn save_update(ctx: &Ctx, version: Option<&str>) {
 
 /// A profile field, if Python would call it true.
 pub fn on<'a>(prof: &'a Obj, key: &str) -> Option<&'a Value> {
-    prof.get(key).filter(|v| pyjson::truthy(v))
+    prof.get(key).filter(|v| json::truthy(v))
 }
 
 /// prof.get(key) as text (str() of it), "" when missing or false.
 pub fn text(prof: &Obj, key: &str) -> String {
-    on(prof, key).map(pyjson::py_str).unwrap_or_default()
+    on(prof, key).map(json::text).unwrap_or_default()
 }
 
 /// prof.get(key, True): a missing key counts as on.
 pub fn on_by_default(prof: &Obj, key: &str) -> bool {
-    prof.get(key).is_none_or(pyjson::truthy)
+    prof.get(key).is_none_or(json::truthy)
 }
 
 /// list(prof.get(key) or []) as text: a string becomes its characters, as in Python.
 pub fn list(prof: &Obj, key: &str) -> Vec<String> {
     match on(prof, key) {
-        Some(Value::Array(a)) => a.iter().map(pyjson::py_str).collect(),
+        Some(Value::Array(a)) => a.iter().map(json::text).collect(),
         Some(Value::String(s)) => s.chars().map(String::from).collect(),
         Some(Value::Object(m)) => m.keys().cloned().collect(),
         _ => vec![],
@@ -464,7 +464,7 @@ pub fn args_parse(text: &str) -> Vec<String> {
 
 pub fn memory_path(ctx: &Ctx, cfg: &Obj, prof: Option<&Obj>) -> String {
     let p = prof.map(|p| text(p, "memory_file")).filter(|s| !s.is_empty())
-        .or_else(|| on(cfg, "memory_file").map(pyjson::py_str))
+        .or_else(|| on(cfg, "memory_file").map(json::text))
         .unwrap_or_else(|| "reidcc_memory.md".into());
     ctx.resolve(&p)
 }
@@ -493,6 +493,24 @@ mod tests {
         assert!(err.contains("profile work isn't an object"), "{err}");
         std::fs::write(&ctx.config, r#"{"profiles": {"main": {}}}"#).unwrap();
         assert!(load_config(&ctx).is_ok());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn save_json_keeps_keys_it_does_not_know() {
+        // the guardrail for the typed profile (SPEC-0.2.7 4.2): a 0.2.6 profile, or a hand edit, never
+        // loses a field when the window saves reid.json
+        let home = std::env::temp_dir().join(format!("reid_save_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&home).unwrap();
+        let ctx = Ctx::at(&home.to_string_lossy());
+        let text = r#"{"default": "main", "profiles": {"main": {"model": "x", "future": {"a": 1}}, "cx": {"engine": "codex", "hand_edited": true}}}"#;
+        let mut cfg = json::load(text).unwrap();
+        cfg["profiles"]["main"]["model"] = serde_json::json!("opus");
+        save_json(&ctx.config, &cfg).unwrap();
+        let back = json::load(&std::fs::read_to_string(&ctx.config).unwrap()).unwrap();
+        assert_eq!(back["profiles"]["main"]["future"]["a"], 1, "an unknown key survives the save");
+        assert_eq!(back["profiles"]["cx"]["hand_edited"], true, "and a hand-edited one");
+        assert_eq!(back["profiles"]["main"]["model"], "opus");
         let _ = std::fs::remove_dir_all(home);
     }
 

@@ -5,7 +5,7 @@
 //! asking the model nicely.
 
 use crate::engines::{self, engine_of};
-use crate::{locks, profiles, proxy, remember_session, session, transcript, Ctx, Obj, ReidError};
+use crate::{locks, profiles, proxy, remember_session, transcript, Ctx, Obj, ReidError};
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::io::{BufRead, Read, Write};
@@ -62,7 +62,7 @@ pub struct Tokens {
 
 impl Tokens {
     /// Codex's `usage` object; None unless it has both input and output counts.
-    fn from_codex(usage: &Value) -> Option<Tokens> {
+    pub(crate) fn from_codex(usage: &Value) -> Option<Tokens> {
         Some(Tokens {
             input: usage["input_tokens"].as_u64()?,
             cached: usage["cached_input_tokens"].as_u64(),
@@ -105,7 +105,7 @@ impl Event {
 pub const CLAUDE_WRITE_TOOLS: [&str; 7] = ["Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "EnterWorktree", "mcp__*"];
 
 /// One line of a tool call: the path, command or query it acts on.
-fn summary(input: &Value) -> String {
+pub(crate) fn summary(input: &Value) -> String {
     let full = ["file_path", "filePath", "command", "pattern", "path", "url", "query", "description"].iter()
         .find_map(|key| input.get(*key).and_then(Value::as_str).map(String::from))
         .or_else(|| input.as_str().map(String::from))
@@ -119,13 +119,13 @@ fn summary(input: &Value) -> String {
 }
 
 /// A JSON string field as text; anything else (missing, null) is "".
-fn text_of(value: &Value) -> String {
+pub(crate) fn text_of(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
 
 /// The command a shell wrapper runs: `"…\pwsh.exe" -NoProfile -Command "git status"` -> `git status`.
 /// Anything that isn't a known shell comes back as it was.
-fn unwrap_shell(cmd: &str) -> String {
+pub(crate) fn unwrap_shell(cmd: &str) -> String {
     let cmd = cmd.trim();
     let (exe, rest) = match cmd.strip_prefix('"') {
         Some(q) => match q.find('"') { Some(i) => (&q[..i], &q[i + 1..]), None => return cmd.into() },
@@ -182,33 +182,22 @@ fn relative(text: &str, folder: &str) -> String {
     out
 }
 
-/// Turns an engine's JSON lines into events.
+/// Turns an engine's JSON lines into events. Each engine's own module reads its lines; the stream only
+/// relativizes tool lines to the turn's folder, so a path inside it reads short.
 pub struct Parser {
-    engine: String,
+    inner: Box<dyn engines::LineParser>,
     /// the turn's folder: tool lines show paths inside it relative to it
     folder: String,
-    context_tokens: Option<u64>, // Claude: what the last request sent, i.e. what's in the context now
-    /// OpenCode: the turn's token and cost totals so far (each step_finish is one request)
-    steps: (Tokens, f64),
-    started: bool,
-    /// the ids of the turn's tool calls, in order: an output finds its call by id (parallel calls can
-    /// finish in any order)
-    tools: Vec<String>,
 }
 
 impl Parser {
     pub fn new(engine: &str, folder: &str) -> Parser {
-        Parser { engine: engine.into(), folder: folder.into(), context_tokens: None,
-                 steps: (Tokens { input: 0, cached: Some(0), output: 0 }, 0.0), started: false, tools: vec![] }
+        Parser { inner: engines::of(engine).parser(), folder: folder.into() }
     }
 
     pub fn line(&mut self, line: &str) -> Vec<Event> {
         let Ok(json) = serde_json::from_str::<Value>(line) else { return vec![] }; // banners, warnings
-        let mut events = match self.engine.as_str() {
-            "claude" => self.claude_line(&json),
-            "opencode" => self.opencode_line(&json),
-            _ => codex_line(&json, &mut self.tools),
-        };
+        let mut events = self.inner.line(&json);
         for event in &mut events {
             if let Event::ToolCall { summary, .. } = event {
                 *summary = relative(summary, &self.folder);
@@ -216,134 +205,13 @@ impl Parser {
         }
         events
     }
-
-    fn claude_line(&mut self, json: &Value) -> Vec<Event> {
-        match json["type"].as_str().unwrap_or_default() {
-            "system" if json["subtype"] == "init" => vec![Event::Started { session_id: text_of(&json["session_id"]) }],
-            "stream_event" if json["event"]["delta"]["type"] == "text_delta" => {
-                vec![Event::TextDelta { text: text_of(&json["event"]["delta"]["text"]) }]
-            }
-            "assistant" => {
-                let usage = &json["message"]["usage"];
-                if usage.is_object() {
-                    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
-                    self.context_tokens = Some(tokens("input_tokens") + tokens("cache_creation_input_tokens") + tokens("cache_read_input_tokens"));
-                }
-                json["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_use")
-                    .map(|block| {
-                        self.tools.push(text_of(&block["id"]));
-                        Event::ToolCall { name: text_of(&block["name"]), summary: summary(&block["input"]) }
-                    }).collect()
-            }
-            "user" => json["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result")
-                .filter_map(|block| {
-                    let content = &block["content"]; // a string, or text blocks
-                    let text = content.as_str().map(String::from).unwrap_or_else(|| {
-                        content.as_array().into_iter().flatten().map(|b| text_of(&b["text"])).collect::<Vec<_>>().join("\n")
-                    });
-                    tool_output(&self.tools, &text_of(&block["tool_use_id"]), &text)
-                }).collect(),
-            "result" => {
-                let window = json["modelUsage"].as_object().into_iter().flat_map(|models| models.values())
-                    .filter_map(|model| model["contextWindow"].as_u64()).max().filter(|size| *size > 0);
-                let context_pct = self.context_tokens.zip(window)
-                    .map(|(used, size)| ((used as f64 * 100.0 / size as f64).round() as u64).min(100) as u8);
-                let mut out = vec![Event::Usage { context_pct, cost_usd: json["total_cost_usd"].as_f64(), tokens: None }];
-                if json["is_error"].as_bool() == Some(true) {
-                    let message = Some(text_of(&json["result"])).filter(|message| !message.is_empty())
-                        .or_else(|| json["errors"].as_array().map(|errors| errors.iter().map(text_of).collect::<Vec<_>>().join("; ")))
-                        .filter(|message| !message.is_empty()).unwrap_or_else(|| text_of(&json["subtype"]));
-                    out.push(Event::Error(EngineError::Engine { message }));
-                }
-                out
-            }
-            _ => vec![],
-        }
-    }
-
-    /// OpenCode's run --format json: every line has type, sessionID and part. There's no end line: the
-    /// turn ends when the process does.
-    fn opencode_line(&mut self, json: &Value) -> Vec<Event> {
-        let part = &json["part"];
-        match json["type"].as_str().unwrap_or_default() {
-            "step_start" if !self.started => {
-                self.started = true;
-                vec![Event::Started { session_id: text_of(&json["sessionID"]) }]
-            }
-            "text" => vec![Event::TextDelta { text: text_of(&part["text"]) }],
-            "tool_use" => {
-                let state = &part["state"];
-                self.tools.push(text_of(&part["id"]));
-                let output = [&state["output"], &state["error"]].into_iter().map(text_of).find(|t| !t.is_empty()).unwrap_or_default();
-                let text = transcript::tool_tail(&output);
-                let mut out = vec![Event::ToolCall { name: text_of(&part["tool"]), summary: summary(&state["input"]) }];
-                out.extend((!text.is_empty()).then(|| Event::ToolOutput { tool: self.tools.len() - 1, text }));
-                out
-            }
-            "step_finish" => {
-                let t = &part["tokens"];
-                if !t.is_object() {
-                    return vec![Event::Usage { context_pct: None, cost_usd: None, tokens: None }];
-                }
-                let count = |v: &Value| v.as_u64().unwrap_or(0);
-                let cached = count(&t["cache"]["read"]);
-                let (sum, cost) = &mut self.steps;
-                sum.input += count(&t["input"]) + cached + count(&t["cache"]["write"]);
-                sum.cached = Some(sum.cached.unwrap_or(0) + cached);
-                sum.output += count(&t["output"]) + count(&t["reasoning"]);
-                *cost += part["cost"].as_f64().unwrap_or(0.0);
-                let tokens = Tokens { input: sum.input, cached: sum.cached, output: sum.output };
-                vec![Event::Usage { context_pct: None, cost_usd: part["cost"].as_f64().map(|_| *cost), tokens: Some(tokens) }]
-            }
-            "error" => {
-                let error = &json["error"];
-                let message = [&error["message"], &error["data"]["message"], &error["type"]].into_iter()
-                    .map(text_of).find(|m| !m.is_empty()).unwrap_or_default();
-                vec![Event::Error(EngineError::Engine { message })]
-            }
-            _ => vec![],
-        }
-    }
 }
 
 /// The end of tool call `id`'s output as an event; None for a call this turn didn't make, or no output.
-fn tool_output(tools: &[String], id: &str, output: &str) -> Option<Event> {
+pub(crate) fn tool_output(tools: &[String], id: &str, output: &str) -> Option<Event> {
     let tool = tools.iter().position(|t| t == id).filter(|_| !id.is_empty())?;
     let text = transcript::tool_tail(output);
     (!text.is_empty()).then_some(Event::ToolOutput { tool, text })
-}
-
-fn codex_line(json: &Value, tools: &mut Vec<String>) -> Vec<Event> {
-    let item = &json["item"];
-    let kind = (json["type"].as_str().unwrap_or_default(), item["type"].as_str().unwrap_or_default());
-    if matches!(kind, ("item.started", "command_execution" | "file_change" | "mcp_tool_call") | ("item.completed", "web_search")) {
-        tools.push(text_of(&item["id"])); // every tool call, so an output's place counts right
-    }
-    let event = match kind {
-        ("thread.started", _) => Event::Started { session_id: text_of(&json["thread_id"]) },
-        ("item.completed", "agent_message") => Event::TextDelta { text: text_of(&item["text"]) },
-        ("item.started", "command_execution") => Event::ToolCall {
-            name: "shell".into(),
-            summary: summary(&Value::String(unwrap_shell(&text_of(&item["command"])))),
-        },
-        ("item.started", "file_change") => Event::ToolCall {
-            name: "patch".into(),
-            summary: item["changes"].as_array().into_iter().flatten()
-                .map(|change| format!("{} {}", text_of(&change["kind"]), text_of(&change["path"]))).collect::<Vec<_>>().join(", "),
-        },
-        ("item.started", "mcp_tool_call") => Event::ToolCall {
-            name: format!("{}.{}", text_of(&item["server"]), text_of(&item["tool"])),
-            summary: summary(&item["arguments"]),
-        },
-        ("item.completed", "web_search") => Event::ToolCall { name: "web_search".into(), summary: text_of(&item["query"]) },
-        ("item.completed", "command_execution") => return tool_output(tools, &text_of(&item["id"]), &text_of(&item["aggregated_output"])).into_iter().collect(),
-        // exec --json has token counts (the thread's total so far), but no context window or cost
-        ("turn.completed", _) => Event::Usage { context_pct: None, cost_usd: None, tokens: Tokens::from_codex(&json["usage"]) },
-        ("turn.failed", _) => Event::Error(EngineError::Engine { message: text_of(&json["error"]["message"]) }),
-        ("error", _) => Event::Error(EngineError::Engine { message: text_of(&json["message"]) }),
-        _ => return vec![],
-    };
-    vec![event]
 }
 
 pub struct Turn<'a> {
@@ -375,7 +243,7 @@ pub fn run(ctx: &Ctx, cfg: &Obj, turn: &Turn, emit: &mut dyn FnMut(&Event)) -> R
     }
     // read-only can't trust a profile that turns the engine's own guards off
     let own = crate::args(prof);
-    if let Some(arg) = own.iter().find(|arg| own_guards(arg, engine)).filter(|_| turn.mode == Mode::ReadOnly) {
+    if let Some(arg) = own.iter().find(|arg| engines::of(engine).own_guard(arg)).filter(|_| turn.mode == Mode::ReadOnly) {
         return refuse(format!("Read-only can't run {} with {arg} in its args. Take it out, or use another profile.", turn.profile));
     }
     let mut launch = engines::build(ctx, cfg, turn.profile, &[], Some(turn.folder), true)?;
@@ -399,7 +267,14 @@ pub fn run(ctx: &Ctx, cfg: &Obj, turn: &Turn, emit: &mut dyn FnMut(&Event)) -> R
     });
     launch.remove_temps();
     if said.ran {
+        let session = said.session.clone();
         save(&[said.reply_record(turn.profile, engine, model)], emit);
+        // the chat's sidecar: its title, folder, turn count and this profile's session, for the history
+        if let Some(chat) = turn.chat {
+            if let Err(e) = transcript::touch(ctx, chat, turn.folder, turn.profile, engine, session.as_deref(), turn.prompt) {
+                emit(&Event::Note { text: format!("the chat wasn't listed in history: {}", e.0) });
+            }
+        }
     }
     res
 }
@@ -505,11 +380,7 @@ fn launch_turn(ctx: &Ctx, prof: &Obj, turn: &Turn, engine: &'static str, launch:
     };
     let resume = if carrying { carried.as_deref() } else { turn.resume };
     if let Some(id) = resume.filter(|_| !carrying) { // a carried session was checked as it was written (and above)
-        let there = match engine {
-            "claude" => session::session_exists(id),
-            "opencode" => engines::opencode::session_exists(&launch.env, turn.folder, id),
-            _ => engines::codex::thread_exists(&launch.env, id),
-        };
+        let there = engines::of(engine).exists(&launch.env, turn.folder, id);
         if !there {
             return refuse(format!("There's no {engine} session {id} to continue."));
         }
@@ -520,7 +391,7 @@ fn launch_turn(ctx: &Ctx, prof: &Obj, turn: &Turn, engine: &'static str, launch:
     }
     launch.env.insert("REID_PROFILE".into(), turn.profile.into());
     let base = launch.argv.clone();
-    let mut sid = engine_args(prof, turn, engine, own, launch, resume);
+    let mut sid = engines::of(engine).stream_args(prof, turn, own, launch, resume);
 
     // the session first: "open in another window" says more than "someone's writing here"
     let lock = |sid: &Option<String>| -> Result<Option<locks::Lock>, EngineError> {
@@ -563,7 +434,7 @@ fn launch_turn(ctx: &Ctx, prof: &Obj, turn: &Turn, engine: &'static str, launch:
             |(launch, sid, session_lock), emit| {
                 *session_lock = None; // the dead session's
                 launch.argv = base.clone();
-                *sid = engine_args(prof, turn, engine, own, launch, None);
+                *sid = engines::of(engine).stream_args(prof, turn, own, launch, None);
                 *session_lock = lock(sid)?;
                 spawn(ctx, turn, &prompt(&text), engine, launch, sid, session_lock, emit, &go_on)
             });
@@ -582,75 +453,6 @@ fn launch_turn(ctx: &Ctx, prof: &Obj, turn: &Turn, engine: &'static str, launch:
     res
 }
 
-/// The turn's flags on the engine's argv, resuming `resume` or starting a new session; the session's id
-/// when it's known before the engine starts (a new Codex thread is named by Codex).
-fn engine_args(prof: &Obj, turn: &Turn, engine: &str, own: &[String], launch: &mut engines::Launch, resume: Option<&str>) -> Option<String> {
-    let argv = &mut launch.argv;
-    match engine {
-        "opencode" => {
-            argv.insert(1, "run".into()); // right after the exe: --standalone and the profile's flags follow
-            argv.extend(["--format", "json", "--agent", engines::opencode::TURN_AGENT].map(String::from));
-            argv.extend(engines::opencode::turn_args(prof, &launch.env, turn.folder));
-            if turn.mode == Mode::Write {
-                argv.push("--auto".into()); // run can't ask: what the turn's agent doesn't deny is allowed
-            }
-            let id = resume.map(String::from).unwrap_or_else(engines::opencode::new_session_id);
-            argv.extend(["--session".into(), id.clone()]); // the prompt comes on stdin
-            Some(id)
-        }
-        "claude" => {
-            argv.extend(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"].map(String::from));
-            if turn.mode == Mode::ReadOnly {
-                argv.extend(["--permission-mode".into(), "default".into(), "--disallowedTools".into()]);
-                argv.extend(CLAUDE_WRITE_TOOLS.map(String::from));
-            } else {
-                if !own.iter().any(|arg| arg.starts_with("--permission-mode") || arg.contains("dangerously")) {
-                    argv.extend(["--permission-mode".into(), "acceptEdits".into()]); // -p can't ask, so edits are allowed up front
-                }
-                // edit-only (Part 6), whatever permission mode the profile brings: shell goes through open terminal,
-                // so the composer's `edits · no shell` holds
-                argv.extend(["--disallowedTools", "Bash", "PowerShell"].map(String::from));
-            }
-            let (flag, id) = match resume {
-                Some(id) => ("--resume", id.to_string()),
-                None => ("--session-id", uuid::Uuid::new_v4().to_string()),
-            };
-            argv.extend([flag.into(), id.clone()]);
-            Some(id)
-        }
-        _ => {
-            argv.extend(["exec", "--json", "--skip-git-repo-check"].map(String::from));
-            let sandbox = if turn.mode == Mode::ReadOnly { Some("read-only") }
-                          else if own.iter().any(|arg| own_guards(arg, "codex")) { None } // the profile chose its own
-                          else { Some("workspace-write") };
-            if let Some(sandbox) = sandbox {
-                argv.extend(["-c".into(), format!("sandbox_mode=\"{sandbox}\"")]);
-            }
-            if turn.mode == Mode::ReadOnly {
-                // with approvals on, Codex's auto-reviewer can wave a patch past the read-only sandbox
-                argv.extend(["-c".into(), "approval_policy=\"never\"".into()]);
-            }
-            if let Some(id) = resume {
-                argv.extend(["resume".into(), id.into()]);
-            }
-            argv.push("-".into()); // the prompt comes on stdin
-            resume.map(String::from)
-        }
-    }
-}
-
-/// A profile arg that sets the engine's own permission guards (or turns them off). Matched loosely on
-/// purpose: any spelling of a guard flag (`--sandbox`, `-c sandbox_mode=…`) counts. OpenCode's guards
-/// are the turn's agent, so picking another agent counts too.
-fn own_guards(arg: &str, engine: &str) -> bool {
-    let arg = arg.to_lowercase();
-    arg.contains("dangerously") || match engine {
-        "claude" => arg == "bypasspermissions",
-        "opencode" => arg == "--auto" || arg.starts_with("--agent"),
-        _ => arg.contains("sandbox") || arg.contains("approval") || ["--yolo", "--full-auto", "-s", "-a"].contains(&arg.as_str()),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 /// `stop`, once `emit` sets it, ends the engine where it is (a carried session it didn't resume).
 fn spawn(ctx: &Ctx, turn: &Turn, prompt: &str, engine: &'static str, launch: &engines::Launch, sid: &mut Option<String>,
@@ -662,7 +464,7 @@ fn spawn(ctx: &Ctx, turn: &Turn, prompt: &str, engine: &'static str, launch: &en
         .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn().map_err(engines::io)?;
     // the engine and everything it starts die with this process, however it ends: no orphan
     // holding a session the lock says is free
-    let job = crate::win::job_kill_on_close(child.as_raw_handle() as _);
+    let job = unsafe { crate::win::job_kill_on_close(child.as_raw_handle() as _) };
     let mut stderr = child.stderr.take().expect("piped");
     let tail = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -706,7 +508,7 @@ fn spawn(ctx: &Ctx, turn: &Turn, prompt: &str, engine: &'static str, launch: &en
     }
     let code = child.wait().map_err(engines::io)?.code().unwrap_or(1);
     if let Some(job) = job {
-        crate::win::job_kill(job); // anything the engine left running
+        unsafe { crate::win::job_kill(job) }; // anything the engine left running
     }
     let raw = tail.join().unwrap_or_default();
     if code != 0 && !failed {
@@ -905,7 +707,7 @@ mod tests {
             Event::Usage { context_pct: None, cost_usd: Some(0.75), tokens: Some(Tokens { input: 22606, cached: Some(12928), output: 43 }) },
             Event::Error(EngineError::Engine { message: "Variant unavailable".into() }),
         ]);
-        assert!(own_guards("--agent=build", "opencode") && own_guards("--auto", "opencode") && !own_guards("--auto", "claude"));
+        assert!(engines::of("opencode").own_guard("--agent=build") && engines::of("opencode").own_guard("--auto") && !engines::of("claude").own_guard("--auto"));
     }
 
     #[test]

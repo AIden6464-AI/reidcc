@@ -11,7 +11,9 @@ reid -c / reid "do X"     anything that isn't a profile goes to the default prof
 reid --resume [profile]   continue the last session (that profile, or the one it had)
 reid --resume <profile> --id ID   continue that session, in this folder
 reid -l                   list profiles
-reid --chat [profile]     chat with Claude Code and Codex in this folder, in the terminal
+reid --chat [profile]     chat with Claude Code, Codex or OpenCode in this folder, in the terminal
+reid --chat --resume ID   reopen a chat (ID, or "last") with its turns and engine sessions
+reid chats                list past chats (id, title, folder, turns, engines)
 reid --stream <profile> [--read-only] [--resume ID] [--with JSON] [--switch-from P] PROMPT
                           one headless turn, its events as JSON lines
 reid --version            show the Reidcc version

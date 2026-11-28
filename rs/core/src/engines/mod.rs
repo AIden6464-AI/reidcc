@@ -7,10 +7,53 @@ pub mod codex;
 pub mod opencode;
 pub mod tuning;
 
+use crate::stream::{Event, Turn};
 use crate::{err, profiles, py, Ctx, Env, Obj, R, BASE_MODELS};
 use serde_json::Value;
 
 pub const ENGINES: [&str; 3] = ["claude", "codex", "opencode"];
+
+/// One engine's line-shaped output, as `Event`s: each engine's module reads its own JSON, and the
+/// stream only relativizes what comes back and hands it to the caller.
+pub trait LineParser {
+    fn line(&mut self, json: &Value) -> Vec<Event>;
+}
+
+/// What every engine offers the rest of Reidcc, so the code asks the engine instead of matching its
+/// name: launch it, say whether a session is still there, build a `--stream` turn's argv, pick up a
+/// session window's resume, read a line, and list its models. The statusline has no shared branch:
+/// each engine's `build` already sets its own (SPEC-0.2.7 Stage 4).
+pub trait Engine: Sync {
+    fn name(&self) -> &'static str;
+    /// the tool's name in sentences ("replace Codex's prompt")
+    fn tool(&self) -> &'static str;
+    #[allow(clippy::too_many_arguments)] // the profile, its name, the context, the rest: all needed
+    fn build(&self, ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, prepare: bool) -> R<Launch>;
+    fn exists(&self, env: &Env, cwd: &str, id: &str) -> bool;
+    fn stream_args(&self, prof: &Obj, turn: &Turn, own: &[String], launch: &mut Launch, resume: Option<&str>) -> Option<String>;
+    /// A session window's resume: argv, and the session id when it's known before the engine starts.
+    fn session_resume(&self, prof: &Obj, extra: &[String], launch: &mut Launch, cwd: &str, resume: Option<&str>) -> (Option<String>, String);
+    fn parser(&self) -> Box<dyn LineParser>;
+    /// Models to offer on top of the profiles' own (Claude's names, `opencode models`); empty for Codex.
+    fn models(&self) -> Vec<String>;
+    /// A profile arg that sets the engine's own permission guards (or turns them off).
+    fn own_guard(&self, arg: &str) -> bool;
+    /// The line a session window's bar ends with (`/reid`, `/quit`).
+    fn back(&self) -> &'static str;
+    /// Only Claude has the `/reid` command and its return flag.
+    fn reid_flag(&self) -> bool {
+        false
+    }
+}
+
+/// The engine for a name that `engine_of` accepted.
+pub fn of(name: &str) -> &'static dyn Engine {
+    match name {
+        "codex" => &codex::ENGINE,
+        "opencode" => &opencode::ENGINE,
+        _ => &claude::ENGINE,
+    }
+}
 
 /// Fields only Claude Code understands, with the words the screens use.
 pub const CLAUDE_ONLY: [(&str, &str); 6] = [("tools", "a tools limit"), ("mcp", "an MCP choice"),
@@ -38,7 +81,7 @@ pub fn engine_of(prof: &Obj, name: &str) -> R<&'static str> {
         Some(Value::String(s)) if s == "claude" => Ok("claude"),
         Some(Value::String(s)) if s == "codex" => Ok("codex"),
         Some(Value::String(s)) if s == "opencode" => Ok("opencode"),
-        Some(v) => err(format!("Profile {name}: there's no engine called {}. Use claude, codex or opencode.", crate::pyjson::py_str(v))),
+        Some(v) => err(format!("Profile {name}: there's no engine called {}. Use claude, codex or opencode.", crate::json::text(v))),
     }
 }
 
@@ -54,13 +97,13 @@ pub fn engine_name(prof: &Obj) -> &'static str {
 
 /// The coding tool's name in sentences ("replace Codex's prompt").
 pub fn tool_name(engine: &str) -> &'static str {
-    match engine { "codex" => "Codex", "opencode" => "OpenCode", _ => "Claude Code" }
+    of(engine).tool()
 }
 
 /// The Claude-only fields switched on in this profile, in screen words. "tools" counts whenever
 /// present: even [] means "no tools", a limit.
 pub fn claude_only_on(prof: &Obj) -> Vec<&'static str> {
-    CLAUDE_ONLY.iter().filter(|(k, _)| prof.get(*k).is_some_and(|v| *k == "tools" || crate::pyjson::truthy(v)))
+    CLAUDE_ONLY.iter().filter(|(k, _)| prof.get(*k).is_some_and(|v| *k == "tools" || crate::json::truthy(v)))
         .map(|(_, w)| *w).collect()
 }
 
@@ -87,11 +130,7 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, extra: &[String], cwd: Option<&st
         }
         return err(format!("No profile named {name}. Profiles: {}.", profs.keys().cloned().collect::<Vec<_>>().join(", ")));
     };
-    match engine_of(prof, name)? {
-        "codex" => codex::build(ctx, cfg, name, prof, extra, cwd, prepare),
-        "opencode" => opencode::build(ctx, cfg, name, prof, extra, cwd, prepare),
-        _ => claude::build(ctx, cfg, name, prof, extra, cwd),
-    }
+    of(engine_of(prof, name)?).build(ctx, cfg, name, prof, extra, cwd, prepare)
 }
 
 /// A profile's file field: resolved, and it has to exist.
@@ -110,7 +149,7 @@ pub(crate) fn apply_env(env: &mut Env, prof: &Obj) {
             if v.is_null() {
                 env.shift_remove(k);
             } else {
-                env.insert(k.clone(), crate::pyjson::py_str(v));
+                env.insert(k.clone(), crate::json::text(v));
             }
         }
     }

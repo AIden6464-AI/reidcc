@@ -41,3 +41,5 @@ python/build/work/
 /.test/
 New Text Document.txt
 /chats/
+# Test runs write these; a person looks at them, git doesn't need them
+rs/tests/*_shots/

@@ -31,4 +31,6 @@ The rest: [session windows](./session-windows#keys-in-the-window).
 ↵ open gate · r resume · c chat · e edit · n new · x delete · d default · w pick folder · m memory · 1–9 jump · q quit
 ```
 
-In its chat: `tab` picks the profile · `ctrl+r` read-only · `ctrl+t` open terminal · `ctrl+d` the diff · `ctrl+e` tune.
+In its chat: `tab` picks the profile · `ctrl+r` read-only · `ctrl+t` open terminal · `ctrl+d` the diff ·
+`ctrl+e` tune · `ctrl+h` (empty composer), `ctrl+p` or `/history` past chats · `↵` on an empty composer shows
+folded tool calls · `home` jumps to the top.

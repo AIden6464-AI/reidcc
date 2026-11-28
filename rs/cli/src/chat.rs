@@ -7,7 +7,7 @@ use crate::console;
 use reidcc::term::{BRONZE, OXIDE, R, TEXT, TEXT2, TEXT3};
 use reidcc::engines::tuning::{self, Choices};
 use reidcc::{changes, load_config, locks, profiles, show_path, Obj};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -26,6 +26,12 @@ const MAX_DIFF_LINES: usize = 200;
 /// The composer shows the end of a long prompt, this many rows.
 const FIELD_ROWS: usize = 3;
 const TOOL_NAME_WIDTH: i64 = 6;
+/// this many tool rows in a row fold into one line (the chat window's rule)
+const FOLD_AT: usize = 3;
+/// the tool names that count as shell calls when naming a fold
+const SHELLS: [&str; 3] = ["shell", "bash", "powershell"];
+/// lines of a replayed tool's output shown when the folds are open
+const MAX_TOOL_LINES: usize = 8;
 /// the bar's fixed text around the path: " RC  ", the two spaces after it, and at least one space before the meters
 const BAR_FIXED: i64 = 8;
 /// How often a session held by a terminal is checked for being free again.
@@ -39,6 +45,7 @@ const TAB: &str = "\t";
 const CTRL_D: &str = "\x04";
 const CTRL_E: &str = "\x05";
 const CTRL_O: &str = "\x0f";
+const CTRL_P: &str = "\x10";
 const CTRL_R: &str = "\x12";
 const CTRL_T: &str = "\x14";
 
@@ -51,12 +58,14 @@ enum Msg {
 enum Block {
     Info(String),
     Ask { who: String, text: String },
-    Tool { name: String, summary: String },
+    /// a tool call; `output` is the end of its output when the turn was replayed from a transcript
+    Tool { name: String, summary: String, output: Option<String> },
     Text(String),
     Fail(String),
     Meta(String),
     Changed { from: String, to: String, files: Vec<changes::FileStat>, diffs: Option<Vec<String>> },
-    Switch { from: String, to: String },
+    /// a switch in this run (handoff: the divider names `.reid/handoff.md`) or one replayed from history
+    Switch { from: String, to: String, handoff: bool },
 }
 
 enum Note {
@@ -93,8 +102,31 @@ enum TuneRow {
     Plugin(String),
 }
 
+/// The history picker (`backspace` on an empty composer, i.e. Ctrl+H): past chats, filterable.
+struct History {
+    rows: Vec<Value>,
+    filter: String,
+    row: usize,
+}
+
+impl History {
+    fn matches(row: &Value, filter: &str) -> bool {
+        if filter.is_empty() {
+            return true;
+        }
+        let filter = filter.to_lowercase();
+        ["title", "folder", "id"].iter().any(|key| row[*key].as_str().unwrap_or_default().to_lowercase().contains(&filter))
+    }
+
+    fn visible(&self) -> Vec<&Value> {
+        self.rows.iter().filter(|row| Self::matches(row, &self.filter)).collect()
+    }
+}
+
 struct Chat {
     folder: String,
+    /// REIDCC_HOME and the rest, for the history picker and its chats
+    ctx: &'static reidcc::Ctx,
     /// reid.json, for each profile's own model / effort / MCP / plugins
     cfg: Obj,
     /// what this chat changed per profile (SPEC-unified-interface Milestone 2C): `reid --stream --with`
@@ -110,6 +142,10 @@ struct Chat {
     sids: HashMap<String, String>,
     /// this chat's transcript (`reid --stream --chat`): a switch carries it into the next engine
     chat: String,
+    /// the history picker, while it's open
+    history: Option<History>,
+    /// tool folds and outputs shown (↵ on an empty composer)
+    tools_open: bool,
     turns: usize,
     read_only: bool,
     field: String,
@@ -352,8 +388,19 @@ impl Chat {
     // ------------------------------------------------------------- turns ---
     fn send(&mut self) {
         let prompt = self.field.trim().to_string();
-        if self.turn.is_some() || prompt.is_empty() {
+        if self.turn.is_some() {
             return;
+        }
+        if prompt.is_empty() {
+            // ↵ with nothing typed opens the tool folds (and their kept output); with text it sends
+            if self.blocks.iter().any(|block| matches!(block, Block::Tool { .. })) {
+                self.tools_open = !self.tools_open;
+            }
+            return;
+        }
+        if prompt == "/history" || prompt == "/chats" {
+            self.field.clear();
+            return self.open_history(self.ctx);
         }
         if let Some((key, value)) = slash_tune(&prompt) {
             return self.tune_typed(key, value);
@@ -364,7 +411,7 @@ impl Chat {
         self.flash.clear();
         let undo = (self.cur.clone(), self.blocks.len());
         if let Some(from) = &from {
-            self.blocks.push(Block::Switch { from: self.engine(from), to: self.engine(&profile) });
+            self.blocks.push(Block::Switch { from: self.engine(from), to: self.engine(&profile), handoff: true });
         }
         self.cur = profile.clone();
         self.blocks.push(Block::Ask { who: format!("{profile} · {}", self.engine(&profile)), text: prompt.clone() });
@@ -460,6 +507,7 @@ impl Chat {
             "tool_call" => self.blocks.push(Block::Tool {
                 name: field_of(event, "name").to_lowercase(),
                 summary: field_of(event, "summary"),
+                output: None, // --stream keeps tool output out of the stream; replayed turns have it
             }),
             "usage" => {
                 self.context = event["context_pct"].as_u64().map(|pct| pct as u8);
@@ -574,6 +622,114 @@ impl Chat {
             }
             Err(error) => self.flash = format!("Couldn't open a terminal ({error})."),
         }
+    }
+
+    // ---------------------------------------------------------- history ---
+    fn open_history(&mut self, ctx: &reidcc::Ctx) {
+        let rows = reidcc::transcript::chats(ctx);
+        if rows.is_empty() {
+            self.flash = "No past chats yet. This chat will be there once it has a turn.".into();
+            return;
+        }
+        let row = rows.iter().position(|r| r["id"].as_str() == Some(self.chat.as_str())).unwrap_or(0);
+        self.history = Some(History { rows, filter: String::new(), row });
+    }
+
+    fn history_lines(&self, width: i64) -> Vec<String> {
+        let Some(history) = &self.history else { return vec![] };
+        let rows = history.visible();
+        let mut out = vec![String::new(), format!(" {TEXT}history{R}  {TEXT3}{} chat{}{R}", rows.len(),
+                                                  if rows.len() == 1 { "" } else { "s" })];
+        if rows.is_empty() {
+            out.push(format!("  {TEXT3}No chat matches.{R}"));
+        }
+        const SHOWN: usize = 12;
+        let start = (history.row + 1).saturating_sub(SHOWN).min(rows.len().saturating_sub(SHOWN));
+        for (i, row) in rows.iter().enumerate().skip(start).take(SHOWN) {
+            let title = row["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("(no title)");
+            let engines = row["engines"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).collect::<Vec<_>>().join(" · ");
+            let folder = reidcc::py::basename(row["folder"].as_str().unwrap_or_default());
+            let turns = row["turns"].as_u64().unwrap_or(0);
+            let detail = [folder, format!("{turns} turns"), engines].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+            let marker = if i == history.row { format!("{EMERALD}›{R}") } else { " ".into() };
+            let title = fit(title, (width - clen(&detail) - 8).max(10));
+            out.push(format!(" {marker} {TEXT}{title}{R}  {TEXT3}{}{R}", fit(&detail, (width - 4).max(1))));
+        }
+        out.push(String::new());
+        out.push(format!("  {TEXT3}filter{R} {TEXT}{}{R}{TEXT3}{}{R}", history.filter,
+                         if history.filter.is_empty() { "  (type to filter by title, folder or id)" } else { "" }));
+        out
+    }
+
+    fn open_selected(&mut self, ctx: &reidcc::Ctx) {
+        let Some(history) = &self.history else { return };
+        let Some(row) = history.visible().get(history.row).map(|row| (*row).clone()) else { return };
+        let Some(id) = row["id"].as_str() else { return };
+        self.history = None;
+        if !self.replay(ctx, id) {
+            self.flash = "Couldn't open that chat: its transcript is empty.".into();
+        }
+    }
+
+    /// Fill the view from a chat's transcript: asks, replies, tool rows, a divider per engine change, and
+    /// the engine sessions from its sidecar, so a turn after this resumes them.
+    fn replay(&mut self, ctx: &reidcc::Ctx, id: &str) -> bool {
+        let records = reidcc::transcript::read(ctx, id);
+        if records.is_empty() {
+            return false;
+        }
+        let meta = reidcc::transcript::meta(ctx, id).unwrap_or_else(|| json!({}));
+        let text = |record: &Value, key: &str| record[key].as_str().unwrap_or_default().to_string();
+        let title = meta["title"].as_str().unwrap_or_default().to_string();
+        self.blocks.clear();
+        self.sids.clear();
+        self.turns = 0;
+        self.chat = id.to_string();
+        let mut last = String::new();
+        for record in &records {
+            match record["role"].as_str() {
+                Some("user") => {
+                    self.turns += 1;
+                    self.blocks.push(Block::Ask { who: format!("{} · {}", text(record, "profile"), text(record, "engine")),
+                                                  text: text(record, "text") });
+                }
+                Some("assistant") => {
+                    let engine = text(record, "engine");
+                    if !last.is_empty() && last != engine {
+                        self.blocks.push(Block::Switch { from: last.clone(), to: engine.clone(), handoff: false });
+                    }
+                    last = engine;
+                    for part in record["parts"].as_array().into_iter().flatten() {
+                        match (part["text"].as_str(), part["tool"].as_str()) {
+                            (Some(said), _) if !said.trim().is_empty() => self.blocks.push(Block::Text(said.trim().into())),
+                            (_, Some(tool)) => self.blocks.push(Block::Tool { name: tool.into(),
+                                                                             summary: part["summary"].as_str().unwrap_or_default().into(),
+                                                                             output: part["output"].as_str().filter(|out| !out.is_empty()).map(String::from) }),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (profile, sid) in meta["sids"].as_object().into_iter().flatten() {
+            if let Some(sid) = sid.as_str() {
+                self.sids.insert(profile.clone(), sid.to_string());
+            }
+        }
+        if let Some(profile) = meta["profile"].as_str().filter(|p| !p.is_empty()) {
+            match self.profiles.iter().position(|(name, _)| name == profile) {
+                Some(pick) => {
+                    self.pick = pick;
+                    self.cur = profile.to_string();
+                }
+                None => self.blocks.insert(0, Block::Info(format!("profile {profile} deleted · pick a profile to continue"))),
+            }
+        }
+        let label = if title.is_empty() { "reopened".to_string() } else { format!("reopened · {title}") };
+        self.blocks.insert(0, Block::Info(label));
+        self.flash = format!("{} turns, {} session{}", self.turns, self.sids.len(), if self.sids.len() == 1 { "" } else { "s" });
+        true
     }
 
     fn toggle_diff(&mut self) {
@@ -766,7 +922,12 @@ impl Chat {
     // ----------------------------------------------------------- drawing ---
     fn lines(&self, width: i64) -> Vec<String> {
         let mut out: Vec<String> = vec![];
-        for block in &self.blocks {
+        let mut skip = 0usize;
+        for (index, block) in self.blocks.iter().enumerate() {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
             match block {
                 Block::Info(text) => out.extend(wrap(&[(DIM.into(), text.clone())], width)),
                 Block::Ask { who, text } => {
@@ -777,8 +938,27 @@ impl Chat {
                     out.extend(wrap(&pieces, width).into_iter().map(|line| format!("{LINE}▏{R}{line}")));
                     out.push(String::new());
                 }
-                Block::Tool { name, summary } => out.push(format!("{TEXT2}{}{R} {TEXT3}{}{R}", super::ljust(name, TOOL_NAME_WIDTH),
-                                                                  fit(summary, (width - TOOL_NAME_WIDTH - 1).max(1)))),
+                Block::Tool { name, summary, output } => {
+                    // three or more in a row fold into one line; ↵ on an empty composer opens them
+                    let run = self.blocks[index..].iter().take_while(|block| matches!(block, Block::Tool { .. })).count();
+                    if run >= FOLD_AT && !self.tools_open {
+                        let shells = self.blocks[index..index + run].iter()
+                            .all(|block| matches!(block, Block::Tool { name, .. } if SHELLS.contains(&name.as_str())));
+                        let what = if shells { format!("ran {run} commands") } else { format!("{run} tool calls") };
+                        out.push(format!("{TEXT2}{what}{R}  {TEXT3}↵ on an empty line shows them{R}"));
+                        skip = run - 1;
+                        continue;
+                    }
+                    out.push(format!("{TEXT2}{}{R} {TEXT3}{}{R}", super::ljust(name, TOOL_NAME_WIDTH),
+                                     fit(summary, (width - TOOL_NAME_WIDTH - 1).max(1))));
+                    if self.tools_open {
+                        if let Some(text) = output {
+                            for line in text.lines().collect::<Vec<_>>().iter().rev().take(MAX_TOOL_LINES).rev() {
+                                out.push(format!("  {TEXT3}{}{R}", fit(line, (width - 4).max(1))));
+                            }
+                        }
+                    }
+                }
                 Block::Text(reply) => out.extend(md_lines(reply, width)),
                 Block::Fail(text) => out.extend(wrap(&[(OXIDE.into(), text.clone())], width)),
                 Block::Meta(text) => out.push(format!("{TEXT3}{text}{R}")),
@@ -802,8 +982,9 @@ impl Chat {
                         }
                     }
                 }
-                Block::Switch { from, to } => {
-                    let label = format!(" switch · {from} → {to} · .reid/handoff.md ");
+                Block::Switch { from, to, handoff } => {
+                    let tail = if *handoff { " · .reid/handoff.md" } else { "" };
+                    let label = format!(" switch · {from} → {to}{tail} ");
                     let side = ((width - clen(&label)) / 2).max(2);
                     out.push(String::new());
                     out.push(format!("{RULE}{}{R}{LINE}{label}{R}{RULE}{}{R}", rep("─", side), rep("─", (width - side - clen(&label)).max(0))));
@@ -850,8 +1031,12 @@ impl Chat {
         } else if !self.flash.is_empty() {
             composer.push(format!(" {TEXT2}{}{R}", fit(&self.flash, width - 2)));
         }
-        let shown = if self.field.is_empty() && self.turn.is_none() { format!("{TEXT3}Ask {}…{R}", self.picked()) }
-                    else { self.field.clone() };
+        let shown = if self.field.is_empty() && self.turn.is_none() {
+            let tools = if self.blocks.iter().any(|block| matches!(block, Block::Tool { .. })) { "  · ↵ shows tools" } else { "" };
+            format!("{TEXT3}Ask {}…{tools}{R}", self.picked())
+        } else {
+            self.field.clone()
+        };
         let field = wrap(&[(TEXT.into(), shown)], body_width - 2);
         let start = field.len().saturating_sub(FIELD_ROWS);
         for (i, line) in field[start..].iter().enumerate() {
@@ -871,14 +1056,22 @@ impl Chat {
         let primary = if shown_len(&controls) + shown_len(&with_capability) + 2 <= width { with_capability } else { primary };
         composer.push(format!("{controls}{}{primary} ", rep(" ", (width - shown_len(&controls) - shown_len(&primary) - 1).max(1))));
         let back = if self.turn.is_some() { "" } else { " · esc back" };
-        if self.tuning.is_some() {
+        if self.history.is_some() {
+            composer.push(tui.help("↑↓ choose · type to filter · ↵ open · esc close"));
+        } else if self.tuning.is_some() {
             composer.push(tui.help("↑↓ choose · ←→ change · space switch · ^e or esc done"));
         } else {
-            composer.push(tui.help(&format!("tab profile · ^e tune · ^r read-only · ^t terminal · ^d diff · ^o handoff · pgup/pgdn{back}")));
+            composer.push(tui.help(&format!("tab profile · ^e tune · ^r read-only · ^t terminal · ^d diff · ^o handoff · ^h history · pgup/pgdn{back}")));
         }
 
         let room = (height - 1 - screen.len() as i64 - composer.len() as i64).max(1);
-        let all = if self.tuning.is_some() { self.tune_lines() } else { self.lines(body_width) };
+        let all = if self.history.is_some() {
+            self.history_lines(body_width)
+        } else if self.tuning.is_some() {
+            self.tune_lines()
+        } else {
+            self.lines(body_width)
+        };
         let total = all.len() as i64;
         self.scroll = self.scroll.clamp(0, (total - room).max(0));
         let end = total - self.scroll;
@@ -904,8 +1097,7 @@ fn shown_len(line: &str) -> i64 {
 }
 
 /// The chat view on `profile` in the TUI's folder; back to the caller when you leave it (esc).
-
-pub(super) fn run(tui: &mut Tui, profile: &str) -> T<()> {
+pub(super) fn run(tui: &mut Tui, profile: &str, chat_id: Option<&str>) -> T<()> {
     let cfg = load_config(tui.ctx)?;
     let all: Vec<(String, String)> = profiles(&cfg).iter()
         .map(|(name, prof)| (name.clone(), super::engine_str(prof.as_object().unwrap_or(&Default::default())))).collect();
@@ -913,13 +1105,18 @@ pub(super) fn run(tui: &mut Tui, profile: &str) -> T<()> {
         return Err(Stop::Err(reidcc::ReidError(format!("No profile named {profile}."))));
     };
     let mut chat = Chat {
-        folder: tui.cwd.clone(), cfg: cfg.clone(), tunes: HashMap::new(), choices: HashMap::new(), models: HashMap::new(), tuning: None,
-        cur: profile.into(), pick, profiles: all, sids: HashMap::new(), chat: reidcc::transcript::new_chat_id(), turns: 0, read_only: false,
+        folder: tui.cwd.clone(), ctx: tui.ctx, cfg: cfg.clone(), tunes: HashMap::new(), choices: HashMap::new(), models: HashMap::new(), tuning: None,
+        cur: profile.into(), pick, profiles: all, sids: HashMap::new(),
+        chat: chat_id.map(String::from).unwrap_or_else(reidcc::transcript::new_chat_id), history: None, tools_open: false, turns: 0, read_only: false,
         field: String::new(), blocks: vec![], note: Note::None, polled: Instant::now(), turn: None, context: None, cost: 0.0, tokens: None,
         scroll: 0, terminal: None, flash: String::new(),
     };
-    chat.blocks.push(Block::Info(format!("{} · ask {profile} anything. Turns make edits, or only read with read-only on; ctrl+t opens a terminal for shell and tests.",
-                                         show_path(&chat.folder))));
+    match chat_id {
+        Some(id) if chat.replay(tui.ctx, id) => {}
+        Some(id) => return Err(Stop::Err(reidcc::ReidError(format!("There's no chat {id} to reopen. See reid chats.")))),
+        None => chat.blocks.push(Block::Info(format!("{} · ask {profile} anything. Turns make edits, or only read with read-only on; ctrl+t opens a terminal for shell and tests. /history reopens a past chat.",
+                                                      show_path(&chat.folder)))),
+    }
     let (mut dirty, mut drawn, mut size) = (true, Instant::now(), tui.size());
     loop {
         if console::interrupted() {
@@ -938,6 +1135,37 @@ pub(super) fn run(tui: &mut Tui, profile: &str) -> T<()> {
         let key = getkey()?;
         dirty = true;
         let page = (tui.size().1 / 2).max(3);
+        if chat.history.is_some() {
+            match key.as_str() {
+                "esc" | CTRL_P => chat.history = None,
+                "enter" => chat.open_selected(tui.ctx),
+                "up" => {
+                    if let Some(history) = chat.history.as_mut() {
+                        history.row = history.row.saturating_sub(1);
+                    }
+                }
+                "down" => {
+                    let rows = chat.history.as_ref().map_or(0, |history| history.visible().len());
+                    if let Some(history) = chat.history.as_mut() {
+                        history.row = (history.row + 1).min(rows.saturating_sub(1));
+                    }
+                }
+                "backspace" => {
+                    if let Some(history) = chat.history.as_mut() {
+                        history.filter.pop();
+                        history.row = 0;
+                    }
+                }
+                typed if typed.chars().count() == 1 && !typed.chars().next().is_some_and(char::is_control) => {
+                    if let Some(history) = chat.history.as_mut() {
+                        history.filter.push_str(typed);
+                        history.row = 0;
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         if let Some(row) = chat.tuning {
             let rows = chat.tune_rows().len();
             match key.as_str() {
@@ -956,6 +1184,9 @@ pub(super) fn run(tui: &mut Tui, profile: &str) -> T<()> {
             "esc" => return Ok(()),
             // shortcut: a pasted line break sends, like Enter; a multi-line paste needs the chat window
             "enter" => chat.send(),
+            // Ctrl+H is the same byte as Backspace: with nothing to delete it opens history (the key the
+            // spec asks for); with text it deletes, as always
+            "backspace" if chat.field.is_empty() && chat.turn.is_none() => chat.open_history(tui.ctx),
             "backspace" => {
                 chat.field.pop();
             }
@@ -971,6 +1202,8 @@ pub(super) fn run(tui: &mut Tui, profile: &str) -> T<()> {
             CTRL_T => chat.terminal(),
             CTRL_D => chat.toggle_diff(),
             CTRL_O => chat.open_handoff(),
+            CTRL_P if chat.turn.is_none() => chat.open_history(tui.ctx),
+            "home" => chat.scroll = i64::MAX, // draw clamps it to the top
             "pgup" | "up" => chat.scroll += page,
             "pgdn" | "down" => chat.scroll = (chat.scroll - page).max(0),
             "end" => chat.scroll = 0,
@@ -984,6 +1217,14 @@ pub(super) fn run(tui: &mut Tui, profile: &str) -> T<()> {
 mod tests {
     use super::super::strip_sgr;
     use super::*;
+
+    #[test]
+    fn history_filter_matches_title_folder_and_id() {
+        let rows = [json!({"id": "a", "title": "Fix the tests", "folder": "C:\\w\\kiln"}),
+                    json!({"id": "b", "title": "Other", "folder": "C:\\w"})];
+        let pick = |filter: &str| History { rows: rows.to_vec(), filter: filter.into(), row: 0 }.visible().len();
+        assert_eq!((pick(""), pick("kiln"), pick("FIX"), pick("zz")), (2, 1, 1, 0));
+    }
 
     #[test]
     fn token_counts_stay_short() {

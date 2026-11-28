@@ -4,7 +4,7 @@
 //! changes it and saves it at once, as `App.apply` does.
 
 use reidcc::engines::{self, codex, is_codex, opencode};
-use reidcc::{profile, profiles, proxy, py, pyjson, Ctx, Obj};
+use reidcc::{profile, profiles, proxy, json, py, Ctx, Obj};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -131,13 +131,13 @@ fn say(text: impl Into<String>, kind: &str, actions: &[(&str, &str)], seconds: O
 
 /// Python's truthiness of p.get(key).
 fn on(p: &Obj, key: &str) -> bool {
-    p.get(key).is_some_and(pyjson::truthy)
+    p.get(key).is_some_and(json::truthy)
 }
 
 /// str(p.get(key) or default)
 fn text_or(p: &Obj, key: &str, default: &str) -> String {
     match p.get(key) {
-        Some(v) if pyjson::truthy(v) => pyjson::py_str(v),
+        Some(v) if json::truthy(v) => json::text(v),
         _ => s(default),
     }
 }
@@ -152,14 +152,14 @@ fn tools_label(p: &Obj) -> String {
         return s("all");
     }
     let t: Vec<String> = match p.get("tools") {
-        Some(v) if pyjson::truthy(v) => reidcc::list(p, "tools"),
+        Some(v) if json::truthy(v) => reidcc::list(p, "tools"),
         _ => vec![],
     };
     let core: Vec<String> = CORE_TOOLS.iter().map(|x| s(x)).collect();
     let web: Vec<String> = WEB_TOOLS.iter().map(|x| s(x)).collect();
     let both: Vec<String> = core.iter().chain(web.iter()).cloned().collect();
     // Python compares the saved value itself (t == key), so only a real list can match
-    let is_list = matches!(p.get("tools"), Some(Value::Array(_))) || !p.get("tools").is_some_and(pyjson::truthy);
+    let is_list = matches!(p.get("tools"), Some(Value::Array(_))) || !p.get("tools").is_some_and(json::truthy);
     for (label, key) in [("none", vec![]), ("core", core), ("core + web", both), ("web only", web)] {
         if is_list && t == key {
             return s(label);
@@ -293,7 +293,7 @@ impl Model {
         let mut used: Vec<String> = vec![];
         for q in profiles(cfg).values().filter_map(Value::as_object) {
             if on(q, "model") && text_or(q, "engine", "claude") == engine {
-                let m = pyjson::py_str(&q["model"]);
+                let m = json::text(&q["model"]);
                 if !reidcc::BASE_MODELS.contains(&m.as_str()) && !used.contains(&m) {
                     used.push(m);
                 }
@@ -339,7 +339,7 @@ impl Model {
         let model = match p.get("model") {
             None => String::new(),
             Some(Value::Null) => s("None"),
-            Some(v) => pyjson::py_str(v),
+            Some(v) => json::text(v),
         };
         let settings = text_or(&p, "settings", "");
         let f = Fields {
@@ -677,7 +677,7 @@ impl Model {
 
     pub fn recent_dirs(&self) -> Vec<String> {
         match reidcc::load_state(&self.ctx).get("recent_dirs") {
-            Some(Value::Array(a)) => a.iter().map(pyjson::py_str).filter(|d| py::isdir(d)).collect(),
+            Some(Value::Array(a)) => a.iter().map(json::text).filter(|d| py::isdir(d)).collect(),
             _ => vec![],
         }
     }

@@ -6,7 +6,7 @@
 use crate::model::Op;
 use reidcc::{changes, profiles, py, Obj};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -79,7 +79,7 @@ pub struct Changed {
 
 fn engine(p: &Obj) -> String {
     match p.get("engine") {
-        Some(v) if reidcc::pyjson::truthy(v) => reidcc::pyjson::py_str(v),
+        Some(v) if reidcc::json::truthy(v) => reidcc::json::text(v),
         _ => "claude".into(),
     }
 }
@@ -209,7 +209,7 @@ pub async fn chat_send(st: crate::S<'_>, chats: State<'_, Chats>, id: u32, profi
     use std::os::windows::process::CommandExt;
     let mut child = Command::new(&cli[0]).args(&args).current_dir(&c.folder)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .creation_flags(0x0800_0000).spawn().map_err(|e| format!("Couldn't start reid ({e})."))?;
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start reid ({e})."))?;
     let (mut stdin, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     std::thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -283,6 +283,35 @@ pub fn chat_file_diff(chats: State<Chats>, id: u32, from: String, to: String, pa
 pub fn chat_holder(st: crate::S, sid: String) -> Option<Value> {
     let home = st.m.lock().unwrap().ctx.home.clone();
     reidcc::locks::holder(&reidcc::Ctx::at(&home), &sid)
+}
+
+/// The chat windows' history: every chat with a transcript, newest first (SPEC-0.2.7 Stage 2).
+#[tauri::command]
+pub fn chat_history(st: crate::S) -> Result<Value, String> {
+    let home = st.m.lock().unwrap().ctx.home.clone();
+    Ok(json!({ "chats": reidcc::transcript::chats(&reidcc::Ctx::at(&home)) }))
+}
+
+/// One chat's transcript and sidecar, so the window can replay it from the history sidebar.
+#[tauri::command]
+pub fn chat_replay(st: crate::S, chats: State<Chats>, id: u32, chat: String) -> Result<Value, String> {
+    let _ = chats.get(id)?; // the window has to exist
+    let home = st.m.lock().unwrap().ctx.home.clone();
+    let ctx = reidcc::Ctx::at(&home);
+    let records = reidcc::transcript::read(&ctx, &chat);
+    if records.is_empty() {
+        return Err("That chat has no transcript.".into());
+    }
+    let meta = reidcc::transcript::meta(&ctx, &chat).unwrap_or_else(|| json!({}));
+    Ok(json!({ "chat": chat, "meta": meta, "records": records }))
+}
+
+/// Delete a chat's transcript and sidecar. The engines' own sessions are left alone.
+#[tauri::command]
+pub fn chat_delete(st: crate::S, chats: State<Chats>, id: u32, chat: String) -> Result<(), String> {
+    let _ = chats.get(id)?;
+    let home = st.m.lock().unwrap().ctx.home.clone();
+    reidcc::transcript::delete(&reidcc::Ctx::at(&home), &chat).map_err(|e| e.0)
 }
 
 /// `open terminal`: the profile's session (`--resume <profile> --id <sid>`) in a Reidcc session window,
