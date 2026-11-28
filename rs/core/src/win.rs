@@ -168,10 +168,22 @@ pub fn file_holders(path: &str) -> Vec<u32> {
         let p = wide(path);
         let files = [p.as_ptr()];
         if RmRegisterResources(h, 1, files.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) == 0 {
-            let mut infos: [RM_PROCESS_INFO; 8] = std::mem::zeroed();
-            let (mut need, mut n, mut why) = (0u32, infos.len() as u32, 0u32);
-            if RmGetList(h, &mut need, &mut n, infos.as_mut_ptr(), &mut why) == 0 {
-                out = infos[..n as usize].iter().map(|i| i.Process.dwProcessId).collect();
+            // the first call asks how many slots are needed; ERROR_MORE_DATA means `need` grew between
+            // the ask and the list, so grow and ask again (SPEC-0.2.7 4.3e). Three tries is plenty.
+            let mut need = 0u32;
+            let mut why = 0u32;
+            for _ in 0..3 {
+                let count = need.max(8) as usize;
+                let mut infos: Vec<RM_PROCESS_INFO> = (0..count).map(|_| std::mem::zeroed()).collect();
+                let mut n = count as u32;
+                match RmGetList(h, &mut need, &mut n, infos.as_mut_ptr(), &mut why) {
+                    0 => {
+                        out = infos[..n as usize].iter().map(|i| i.Process.dwProcessId).collect();
+                        break;
+                    }
+                    windows_sys::Win32::Foundation::ERROR_MORE_DATA => continue,
+                    _ => break,
+                }
             }
         }
         RmEndSession(h);
@@ -308,4 +320,19 @@ pub fn kill_tree(pid: u32) {
     let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()])
         .creation_flags(0x0800_0000)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
+#[cfg(test)]
+mod holder_tests {
+    use super::file_holders;
+
+    #[test]
+    fn a_file_open_in_this_process_is_reported_by_restart_manager() {
+        let path = std::env::temp_dir().join(format!("reid_holders_{}.txt", std::process::id()));
+        let held = std::fs::File::create(&path).unwrap();
+        let holders = file_holders(&path.to_string_lossy());
+        assert!(holders.contains(&std::process::id()), "holders: {holders:?}");
+        drop(held);
+        let _ = std::fs::remove_file(path);
+    }
 }
