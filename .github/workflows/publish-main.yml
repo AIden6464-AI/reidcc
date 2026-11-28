@@ -4,8 +4,10 @@
 # rewrites main's files from that commit, from the list below, as one commit on main (site/ is the website;
 # pages.yml deploys it after this). Pushing to dev never touches main (Reid, 2026-11-25: "I don't wanna
 # change main that's public"). A push to the `publish` branch, not Run workflow: that button only shows for
-# workflows on the default branch (main), and this file lives on dev. Never commit to main by hand: the
-# next publish overwrites it. Releases are tagged on main (release.yml): publish first, then tag.
+# workflows on the default branch (main), and this file lives on dev. The branch is deleted at the end of a
+# publish (and a deletion's own push event skips the job), so `main` and `dev` are the only branches left.
+# Never commit to main by hand: the next publish overwrites it. Releases are tagged on main (release.yml):
+# publish first, then tag.
 name: publish main
 
 on:
@@ -19,6 +21,8 @@ concurrency: publish-main
 
 jobs:
   main:
+    # deleting `publish` at the end pushes a branch deletion, which is also a push event: skip that one
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -50,3 +54,6 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -qm "Publish from dev ${GITHUB_SHA::7}"
           git push
+
+      - name: Delete the publish branch
+        run: git push origin --delete publish
