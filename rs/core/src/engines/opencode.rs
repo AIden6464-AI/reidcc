@@ -62,7 +62,12 @@ pub(crate) fn title(ask: &str) -> String {
 
 /// Names a session after `ask` in OpenCode's own list (`session list`, the TUI's sessions). A standalone run
 /// or import gets no title (OpenCode's server makes them), so it would read "Untitled session". Best effort.
+///
+/// Fire and forget (SPEC-0.2.7 4.3d): the call costs about a second, and `reid --stream` used to wait for it
+/// after the turn had already been reported. The child is detached, windowless, and outside the engine's
+/// kill-on-close job, so it finishes even when the turn's process exits first.
 pub fn set_title(env: &Env, cwd: &str, id: &str, ask: &str) {
+    use std::os::windows::process::CommandExt;
     let (Ok(exe), name) = (find_opencode(), title(ask)) else { return };
     if name.is_empty() {
         return;
@@ -71,7 +76,10 @@ pub fn set_title(env: &Env, cwd: &str, id: &str, ask: &str) {
     env.insert("PWD".into(), cwd.into()); // OpenCode's folder (see build)
     let argv = [exe, "api".into(), "--standalone".into(), "session.update".into(), "--param".into(),
                 format!("sessionID={id}"), "-d".into(), json!({"title": name}).to_string()];
-    let _ = run_capture(&argv, &env, Some(cwd), ASK_TIMEOUT);
+    let _ = std::process::Command::new(&argv[0]).args(&argv[1..]).env_clear().envs(&env).current_dir(cwd)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .spawn(); // no wait: dropping the Child leaves it running
 }
 
 /// `opencode api <operation>`'s answer, or None.

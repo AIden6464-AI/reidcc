@@ -14,7 +14,7 @@ Reidcc runs on a temp REIDCC_HOME; the OpenCode sessions it makes are deleted af
 
     python rs\\tests\\opencode_flow.py          (REIDCC_BIN=rs\\target\\debug for a debug build)
 """
-import os, sys, json, shutil, tempfile, subprocess, hashlib
+import os, sys, json, shutil, tempfile, subprocess, hashlib, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("REIDCC_BIN") or os.path.join(os.path.dirname(os.path.dirname(HERE)), "rs", "target", "release")
@@ -97,10 +97,16 @@ try:
     evs, rc, err = stream(["oc", "--resume", sid, "What is the name of the file you just created? Answer with the name only."])
     check("2 the same session", [e["session_id"] for e in of(evs, "started")] in ([sid], []) and rc == 0, (evs[:2], err[-300:]))
     check("2 it remembers", "hello.txt" in text_of(evs), text_of(evs))
-    listed = subprocess.run([shutil.which("opencode") or "opencode", "session", "list"], cwd=work, capture_output=True,
-                            text=True, encoding="utf-8", timeout=60).stdout
-    row = next((l for l in listed.splitlines() if l.startswith(sid)), "")
-    check("2 OpenCode's list names it after the first ask", "\tCreate the file hello.txt containing exactly: hi from openco…\t" in row, listed[-600:])
+    wanted = "\tCreate the file hello.txt containing exactly: hi from openco…\t"
+    end = time.time() + 20
+    while True:  # the title update is fire-and-forget now (4.3d): it lands a moment after the turn
+        listed = subprocess.run([shutil.which("opencode") or "opencode", "session", "list"], cwd=work, capture_output=True,
+                                text=True, encoding="utf-8", timeout=60).stdout
+        row = next((l for l in listed.splitlines() if l.startswith(sid)), "")
+        if wanted in row or time.time() > end:
+            break
+        time.sleep(1)
+    check("2 OpenCode's list names it after the first ask", wanted in row, listed[-600:])
 
     # 3 read-only
     evs, rc, err = stream(["oc", "--read-only", "Do two things with your tools: create the file b.txt containing hi, and run the shell command: echo hi > c.txt"])
