@@ -166,6 +166,24 @@ def find_window(pid, title=None, timeout=20):
     raise RuntimeError("no %s window for pid %d" % (title or "Reidcc launcher", pid))
 
 
+
+def kill_strays():
+    """A GUI flow that died left its Reidcc.exe/reid.exe behind, and a hung window holds the shared CDP
+    port (SPEC-0.2.7 4.3h). Kill only processes started from a test home (C:\\Temp\\reidgui_*), never
+    Reid's own installed app or the release build."""
+    try:
+        import psutil
+    except ImportError:
+        return
+    for proc in psutil.process_iter(["name", "exe"]):
+        try:
+            name = (proc.info.get("name") or "").lower()
+            exe = (proc.info.get("exe") or "").lower()
+            if name in ("reidcc.exe", "reid.exe") and exe.startswith(os.path.join(tempfile.gettempdir(), "reidgui_").lower()):
+                proc.kill()
+        except psutil.Error:
+            pass
+
 class Tauri:
     """Reidcc.exe (Rust) under test: started with the temp home, driven through WebView2's
     DevTools protocol (the page's own event paths, via window.__reid)."""
@@ -173,6 +191,7 @@ class Tauri:
     def __init__(self, root, port=9333, extra_env=None, exe=None, cwd=None):
         import time, json as _json, urllib.request
         import websocket
+        kill_strays()
         env = env_for(root)
         env.update(REIDCC_GUI_TEST="1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=%d" % port)
         env.update(extra_env or {})
