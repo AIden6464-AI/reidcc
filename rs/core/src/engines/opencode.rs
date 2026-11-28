@@ -4,7 +4,8 @@
 //! own opencode.json are never touched.
 
 use super::codex::{prompt_file, run_capture};
-use super::{apply_env, io, need, refuse_claude_only, Launch};
+use super::{apply_env, io, need, refuse_claude_only, Launch, LineParser};
+use crate::stream::{summary, text_of, Event, EngineError, Tokens, Turn};
 use crate::{environ, err, memory, on, py, text, Ctx, Env, Obj, R};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -250,5 +251,142 @@ mod tests {
         let config: Value = serde_json::from_str(&env[CONFIG_CONTENT]).unwrap();
         assert_eq!(config["agent"][TURN_AGENT]["permission"], json!({"bash": "deny", "task": "deny", "external_directory": "deny"}));
         assert!(config["agent"][TURN_AGENT].get("prompt").is_none());
+    }
+}
+
+// ---------------------------------------------------------------- engine ---
+/// What the rest of Reidcc asks for (`engines::Engine`).
+pub static ENGINE: OpenCode = OpenCode;
+pub struct OpenCode;
+
+impl super::Engine for OpenCode {
+    fn name(&self) -> &'static str {
+        "opencode"
+    }
+
+    fn tool(&self) -> &'static str {
+        "OpenCode"
+    }
+
+    fn build(&self, ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, prepare: bool) -> R<Launch> {
+        build(ctx, cfg, name, prof, extra, cwd, prepare)
+    }
+
+    fn exists(&self, env: &Env, cwd: &str, id: &str) -> bool {
+        session_exists(env, cwd, id)
+    }
+
+    fn stream_args(&self, prof: &Obj, turn: &Turn, _own: &[String], launch: &mut Launch, resume: Option<&str>) -> Option<String> {
+        let argv = &mut launch.argv;
+        argv.insert(1, "run".into()); // right after the exe: --standalone and the profile's flags follow
+        argv.extend(["--format", "json", "--agent", TURN_AGENT].map(String::from));
+        argv.extend(turn_args(prof, &launch.env, turn.folder));
+        if turn.mode == crate::stream::Mode::Write {
+            argv.push("--auto".into()); // run can't ask: what the turn's agent doesn't deny is allowed
+        }
+        let id = resume.map(String::from).unwrap_or_else(new_session_id);
+        argv.extend(["--session".into(), id.clone()]); // the prompt comes on stdin
+        Some(id)
+    }
+
+    fn session_resume(&self, prof: &Obj, extra: &[String], launch: &mut Launch, cwd: &str, resume: Option<&str>) -> (Option<String>, String) {
+        let mut note = String::new();
+        let mut sid = None;
+        let session = |argv: &mut Vec<String>, id: &str| argv.extend(["--session".into(), id.into()]);
+        match resume {
+            Some("-c") => {
+                launch.argv.push("--continue".into());
+                note = "This continues OpenCode's last session in this folder. Reidcc can't lock it: close it first if it's open in another window.".into();
+            }
+            Some(r) if session_exists(&launch.env, cwd, r) => {
+                session(&mut launch.argv, r);
+                sid = Some(r.to_string());
+            }
+            Some(_) => note = "That OpenCode session isn't there any more, so this is a new one.".into(),
+            None => {}
+        }
+        let own = extra.iter().chain(crate::args(prof).iter()).any(|a| ["-c", "--continue", "-s", "--session"].contains(&a.as_str()));
+        if sid.is_none() && !own && resume != Some("-c") {
+            let id = new_session_id(); // OpenCode makes the session for a new id
+            session(&mut launch.argv, &id);
+            sid = Some(id);
+        }
+        (sid, note)
+    }
+
+    fn parser(&self) -> Box<dyn LineParser> {
+        Box::new(Lines::default())
+    }
+
+    fn models(&self) -> Vec<String> {
+        models()
+    }
+
+    fn own_guard(&self, arg: &str) -> bool {
+        let arg = arg.to_lowercase();
+        arg.contains("dangerously") || arg == "--auto" || arg.starts_with("--agent")
+    }
+
+    fn back(&self) -> &'static str {
+        "opencode · /exit comes back here"
+    }
+}
+
+/// `opencode run --format json` lines.
+struct Lines {
+    /// the turn's token and cost totals so far (each step_finish is one request)
+    steps: (Tokens, f64),
+    started: bool,
+    /// the ids of the turn's tool calls, in order
+    tools: Vec<String>,
+}
+
+impl Default for Lines {
+    fn default() -> Lines {
+        Lines { steps: (Tokens { input: 0, cached: Some(0), output: 0 }, 0.0), started: false, tools: vec![] }
+    }
+}
+
+impl LineParser for Lines {
+    fn line(&mut self, json: &Value) -> Vec<Event> {
+        let part = &json["part"];
+        match json["type"].as_str().unwrap_or_default() {
+            "step_start" if !self.started => {
+                self.started = true;
+                vec![Event::Started { session_id: text_of(&json["sessionID"]) }]
+            }
+            "text" => vec![Event::TextDelta { text: text_of(&part["text"]) }],
+            "tool_use" => {
+                let state = &part["state"];
+                self.tools.push(text_of(&part["id"]));
+                let output = [&state["output"], &state["error"]].into_iter().map(text_of).find(|t| !t.is_empty()).unwrap_or_default();
+                let text = crate::transcript::tool_tail(&output);
+                let mut out = vec![Event::ToolCall { name: text_of(&part["tool"]), summary: summary(&state["input"]) }];
+                out.extend((!text.is_empty()).then(|| Event::ToolOutput { tool: self.tools.len() - 1, text }));
+                out
+            }
+            "step_finish" => {
+                let t = &part["tokens"];
+                if !t.is_object() {
+                    return vec![Event::Usage { context_pct: None, cost_usd: None, tokens: None }];
+                }
+                let count = |v: &Value| v.as_u64().unwrap_or(0);
+                let cached = count(&t["cache"]["read"]);
+                let (sum, cost) = &mut self.steps;
+                sum.input += count(&t["input"]) + cached + count(&t["cache"]["write"]);
+                sum.cached = Some(sum.cached.unwrap_or(0) + cached);
+                sum.output += count(&t["output"]) + count(&t["reasoning"]);
+                *cost += part["cost"].as_f64().unwrap_or(0.0);
+                let tokens = Tokens { input: sum.input, cached: sum.cached, output: sum.output };
+                vec![Event::Usage { context_pct: None, cost_usd: part["cost"].as_f64().map(|_| *cost), tokens: Some(tokens) }]
+            }
+            "error" => {
+                let error = &json["error"];
+                let message = [&error["message"], &error["data"]["message"], &error["type"]].into_iter()
+                    .map(text_of).find(|m| !m.is_empty()).unwrap_or_default();
+                vec![Event::Error(EngineError::Engine { message })]
+            }
+            _ => vec![],
+        }
     }
 }

@@ -79,7 +79,7 @@ pub struct Changed {
 
 fn engine(p: &Obj) -> String {
     match p.get("engine") {
-        Some(v) if reidcc::pyjson::truthy(v) => reidcc::pyjson::py_str(v),
+        Some(v) if reidcc::json::truthy(v) => reidcc::json::text(v),
         _ => "claude".into(),
     }
 }

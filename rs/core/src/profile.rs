@@ -13,10 +13,81 @@ fn stem(path: &str) -> String {
     py::splitext(&py::basename(path)).0
 }
 
+
+/// One profile as reid.json keeps it. The raw object is the storage: typed reads and writes go through
+/// it, so keys this version doesn't know (a newer Reidcc, or a hand edit) survive every save. Validation
+/// is `check`, below.
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub name: String,
+    raw: Obj,
+}
+
+impl Profile {
+    pub fn new(name: &str, value: &Value) -> Result<Profile, String> {
+        match value {
+            Value::Object(raw) => Ok(Profile { name: name.to_string(), raw: raw.clone() }),
+            other => Err(format!("Profile {name} has to be an object, not {}.", crate::json::compact(other))),
+        }
+    }
+
+    /// The profile `name` in `cfg`, or a typed error (a missing one, or not an object).
+    pub fn get(cfg: &Obj, name: &str) -> Result<Profile, String> {
+        match profiles(cfg).get(name) {
+            Some(value) => Profile::new(name, value),
+            None => Err(format!("There's no profile {name}.")),
+        }
+    }
+
+    fn empty(name: &str) -> Profile {
+        Profile { name: name.to_string(), raw: Obj::new() }
+    }
+
+    pub fn raw(&self) -> &Obj {
+        &self.raw
+    }
+
+    pub fn into_value(self) -> Value {
+        Value::Object(self.raw)
+    }
+
+    pub fn engine(&self) -> &'static str {
+        engines::engine_name(&self.raw)
+    }
+
+    pub fn model(&self) -> String {
+        text(&self.raw, "model")
+    }
+
+    pub fn text(&self, key: &str) -> String {
+        text(&self.raw, key)
+    }
+
+    pub fn on(&self, key: &str) -> Option<&Value> {
+        on(&self.raw, key)
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.raw.contains_key(key)
+    }
+
+    pub fn set(&mut self, key: &str, value: Value) {
+        self.raw.insert(key.to_string(), value);
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.raw.shift_remove(key);
+    }
+
+    pub fn persona_name(&self) -> String {
+        persona_name(&self.raw)
+    }
+}
+
 pub fn summary(ctx: &Ctx, cfg: &Obj, name: &str) -> String {
-    let empty = Obj::new();
-    let p = profiles(cfg).get(name).and_then(Value::as_object).unwrap_or(&empty);
-    let engine = engines::engine_name(p);
+    let profile = Profile::get(cfg, name).unwrap_or_else(|_| Profile::empty(name));
+    let p = profile.raw();
+    let engine = profile.engine();
     let cx = engine != "claude";
     let mut bits: Vec<String> = if cx { vec![engine.into()] } else { vec![] };
     let model = text(p, "model");
@@ -86,8 +157,8 @@ pub fn signin_files(ctx: &Ctx, engine: &str) -> Vec<String> {
 /// Can this profile start here? (error, command preview, what's on: persona/memory). Shared by
 /// the launcher and the TUI so both show the same `ready · persona + memory` and preview.
 pub fn check(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str) -> (Option<String>, String, Vec<&'static str>) {
-    let empty = Obj::new();
-    let p = profiles(cfg).get(name).and_then(Value::as_object).unwrap_or(&empty);
+    let profile = Profile::get(cfg, name).unwrap_or_else(|_| Profile::empty(name));
+    let p = profile.raw();
     let have: Vec<&str> = [("persona", "persona"), ("memory", "memory")].iter()
         .filter(|(k, _)| on(p, k).is_some()).map(|(_, w)| *w).collect();
     let launch = match engines::build(ctx, cfg, name, &[], Some(cwd), false) {
@@ -114,4 +185,29 @@ pub fn check(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str) -> (Option<String>, St
         preview = format!("via proxy {} · {preview}", proxy::list(p).join("+"));
     }
     (None, preview, have)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_keeps_the_keys_it_does_not_know() {
+        let raw = serde_json::json!({"engine": "codex", "model": "gpt-5.5", "future": {"keep": true}, "hand_edited": 1});
+        let mut profile = Profile::new("main", &raw).unwrap();
+        assert_eq!(profile.engine(), "codex");
+        profile.set("model", serde_json::json!("gpt-6"));
+        profile.remove("engine");
+        let out = profile.into_value();
+        assert_eq!(out["future"], serde_json::json!({"keep": true}), "an unknown key survives a change");
+        assert_eq!(out["hand_edited"], 1, "and a hand-edited one too");
+        assert_eq!(out["model"], "gpt-6");
+        assert!(out.get("engine").is_none(), "only what was removed goes");
+    }
+
+    #[test]
+    fn a_profile_that_is_not_an_object_is_named_not_loaded() {
+        let bad = Profile::new("main", &serde_json::json!(3)).unwrap_err();
+        assert!(bad.contains("main") && bad.contains("object"), "{bad}");
+    }
 }

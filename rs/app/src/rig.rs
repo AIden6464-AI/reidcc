@@ -87,7 +87,7 @@ pub async fn rig_open(app: AppHandle, st: S<'_>, sessions: State<'_, session::Se
             Err(e) => return Err(format!("Rig {name}, {prof_name}: {}", e.0)),
         }
         let engine = match prof.get("engine") {
-            Some(v) if reidcc::pyjson::truthy(v) => reidcc::pyjson::py_str(v),
+            Some(v) if reidcc::json::truthy(v) => reidcc::json::text(v),
             _ => "claude".into(),
         };
         let info = session::Info { engine, profile: prof_name.clone(), folder: reidcc::show_path(&cwd),

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{codex, opencode};
-use crate::{list, pyjson, text, Obj};
+use crate::{list, json, text, Obj};
 
 pub const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const CODEX_EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
@@ -42,7 +42,7 @@ impl Choices {
 /// The profile's own plugin switches, in order.
 fn plugin_switches(prof: &Obj) -> Vec<(String, bool)> {
     match prof.get("plugins") {
-        Some(Value::Object(map)) => map.iter().map(|(id, on)| (id.clone(), pyjson::truthy(on))).collect(),
+        Some(Value::Object(map)) => map.iter().map(|(id, on)| (id.clone(), json::truthy(on))).collect(),
         _ => vec![],
     }
 }
@@ -104,11 +104,7 @@ pub fn codex_args(prof: &Obj, codex_home: &str) -> Vec<String> {
 /// Models to offer for `engine`: Claude's names or what `opencode models` lists, then the ones other
 /// profiles of that engine use.
 pub fn models(cfg: &Obj, engine: &str) -> Vec<String> {
-    let mut models: Vec<String> = match engine {
-        "claude" => crate::BASE_MODELS.map(String::from).to_vec(),
-        "opencode" => opencode::models(),
-        _ => vec![],
-    };
+    let mut models: Vec<String> = super::of(engine).models();
     let mut used: Vec<String> = crate::profiles(cfg).values().filter_map(Value::as_object)
         .filter(|prof| super::engine_of(prof, "").unwrap_or("claude") == engine)
         .map(|prof| text(prof, "model")).filter(|model| !model.is_empty() && !models.contains(model)).collect();
@@ -148,7 +144,7 @@ pub fn choices(prof: &Obj, cwd: &str) -> Choices {
         if let Some(Value::Object(enabled)) = settings.get("enabledPlugins") {
             for plugin in &mut plugins {
                 if let Some(on) = enabled.get(&plugin.id) {
-                    plugin.on = pyjson::truthy(on);
+                    plugin.on = json::truthy(on);
                 }
             }
         }
@@ -218,7 +214,7 @@ fn claude_plugins_installed(cwd: &str) -> Vec<Plugin> {
             enabled.extend(map);
         }
     }
-    ids.into_iter().map(|id| Plugin { on: enabled.get(&id).is_some_and(pyjson::truthy), id }).collect()
+    ids.into_iter().map(|id| Plugin { on: enabled.get(&id).is_some_and(json::truthy), id }).collect()
 }
 
 /// Codex's plugins from config.toml's [plugins."id"] tables.

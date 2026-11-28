@@ -4,7 +4,7 @@
 //! `local data`, which is the REIDCC_HOME user variable (it says where reid.json itself lives).
 
 use crate::{App, S};
-use reidcc::{engines::codex, py, pyjson};
+use reidcc::{engines::codex, py, json};
 use serde::Serialize;
 use serde_json::Value;
 use std::os::windows::process::CommandExt;
@@ -31,7 +31,7 @@ pub struct View {
 fn view(st: &App) -> View {
     let mut m = st.m.lock().unwrap();
     let cfg = m.cfg().unwrap_or_default();
-    let key = |k: &str| cfg.get(k).map(pyjson::py_str).unwrap_or_default();
+    let key = |k: &str| cfg.get(k).map(json::text).unwrap_or_default();
     let sys_temp = std::env::var("TEMP").unwrap_or_default();
     View {
         open_in: if key("open_in") == "terminal" { "terminal" } else { "reidcc" }.into(),

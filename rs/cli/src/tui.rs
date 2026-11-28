@@ -6,7 +6,7 @@
 use crate::console::{self, Interrupt};
 use reidcc::engines::{self, codex, ENGINES};
 use reidcc::term::{is_tty, write, BRONZE, OXIDE, R, TEXT, TEXT2, TEXT3};
-use reidcc::{load_config, load_state, memory_path, on, profile, profiles, proxy, py, pyjson, save_json, session,
+use reidcc::{load_config, load_state, memory_path, on, profile, profiles, proxy, json, py, save_json, session,
              show_path, text, Ctx, Obj, ReidError, BASE_MODELS};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -495,12 +495,12 @@ impl Tui {
         let hint = "w pick folder";
         let fw = w - 12 - clen(hint) - 3;
         top.push(format!(" {DIM}folder{R}   {TEXT}{}{R}{DIM}{hint}{R}", ljust(&fit(&show_path(&self.cwd), fw), fw)));
-        if let Some(Value::Object(last)) = load_state(ctx).get("last").filter(|v| pyjson::truthy(v)) {
+        if let Some(Value::Object(last)) = load_state(ctx).get("last").filter(|v| json::truthy(v)) {
             let at = last.get("at").and_then(Value::as_str).unwrap_or("");
             let when: String = at.chars().skip(11).take(5).collect();
-            let lcwd = last.get("cwd").map(pyjson::py_str).unwrap_or_default();
+            let lcwd = last.get("cwd").map(json::text).unwrap_or_default();
             let where_ = if py::normcase(&lcwd) == py::normcase(&self.cwd) { String::new() } else { format!(" · {}", show_path(&lcwd)) };
-            let lp = last.get("profile").map(pyjson::py_str).unwrap_or_else(|| "None".into());
+            let lp = last.get("profile").map(json::text).unwrap_or_else(|| "None".into());
             top.push(format!(" {DIM}last{R}     {lp} {RULE}· {when}{R}{where_}   {DIM}r resumes it{R}"));
         }
         let fl = self.flash();
@@ -654,7 +654,7 @@ impl Tui {
     /// Pre-rendered terminal frames at the widest size that fits, or None.
     fn tui_art(&mut self, name: &str, max_cols: i64, max_rows: i64) -> Option<Art> {
         let meta_path = asset(&py::join("assets", &["tui", "tui.json"]))?;
-        let meta = pyjson::loads(&py::read_text(&meta_path, false).ok()?).ok()?;
+        let meta = json::load(&py::read_text(&meta_path, false).ok()?).ok()?;
         let mut sizes: Vec<i64> = meta.get(name).and_then(Value::as_array)?.iter().filter_map(Value::as_i64).collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
         for cols in sizes {
@@ -770,7 +770,7 @@ impl Tui {
 
     fn resume(&mut self, cfg: &Obj, name: &str) -> T<bool> {
         let st = load_state(self.ctx);
-        let Some(last) = st.get("last").filter(|v| pyjson::truthy(v)) else {
+        let Some(last) = st.get("last").filter(|v| json::truthy(v)) else {
             self.msg = "Nothing to resume yet.".into();
             return Ok(false);
         };

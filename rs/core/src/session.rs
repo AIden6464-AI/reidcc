@@ -2,7 +2,7 @@
 
 use crate::engines::{self, engine_of};
 use crate::term::{is_tty, write, BRONZE, OXIDE, R, TERM_RESET, TEXT, TEXT2, TEXT3};
-use crate::{errln, load_config, out, profile, profiles, proxy, py, pyjson, remember_session, Ctx, Obj, R as Res};
+use crate::{errln, load_config, out, profile, profiles, proxy, json, py, remember_session, Ctx, Obj, R as Res};
 use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -76,7 +76,8 @@ pub fn run(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str, extra: &[String], resume
     let empty = Obj::new();
     let prof = profiles(cfg).get(name).and_then(Value::as_object).unwrap_or(&empty);
     let engine = engine_of(prof, name)?;
-    let claude = engine == "claude";
+    let engine_impl = engines::of(engine);
+    let claude = engine_impl.reid_flag();
     sweep_temps(6);
     let mut launch = engines::build(ctx, cfg, name, extra, Some(cwd), true)?;
     let plan = match proxy::plan(ctx, prof) {
@@ -86,58 +87,7 @@ pub fn run(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str, extra: &[String], resume
             return Err(e);
         }
     };
-    let mut note = String::new();
-    let continuing = extra.iter().any(|a| ["-c", "--continue", "-r", "--resume"].contains(&a.as_str()) || a.starts_with("--resume="));
-    let mut sid = None;
-    if engine == "opencode" {
-        let session = |argv: &mut Vec<String>, id: &str| argv.extend(["--session".into(), id.into()]);
-        match resume {
-            Some("-c") => {
-                launch.argv.push("--continue".into());
-                note = "This continues OpenCode's last session in this folder. Reidcc can't lock it: close it first if it's open in another window.".into();
-            }
-            Some(r) if engines::opencode::session_exists(&launch.env, cwd, r) => {
-                session(&mut launch.argv, r);
-                sid = Some(r.to_string());
-            }
-            Some(_) => note = "That OpenCode session isn't there any more, so this is a new one.".into(),
-            None => {}
-        }
-        let own = extra.iter().chain(crate::args(prof).iter()).any(|a| ["-c", "--continue", "-s", "--session"].contains(&a.as_str()));
-        if sid.is_none() && !own && resume != Some("-c") {
-            let id = engines::opencode::new_session_id(); // OpenCode makes the session for a new id
-            session(&mut launch.argv, &id);
-            sid = Some(id);
-        }
-    } else if claude {
-        match resume {
-            Some("-c") => {
-                launch.argv.push("-c".into());
-                // Claude picks the session, so there's no id to lock
-                note = "This continues Claude's last session in this folder. Reidcc can't lock it: close it first if it's open in another window.".into();
-            }
-            Some(r) if session_exists(r) => {
-                launch.argv.extend(["--resume".into(), r.into()]);
-                sid = Some(r.to_string());
-            }
-            Some(_) => note = "That session had no messages yet, so this is a new one.".into(),
-            None => {}
-        }
-        if sid.is_none() && !continuing && resume != Some("-c") {
-            let id = uuid::Uuid::new_v4().to_string();
-            launch.argv.extend(["--session-id".into(), id.clone()]);
-            sid = Some(id);
-        }
-    } else if let Some(r) = resume {
-        // right after codex.exe, so the profile's own flags go to the resumed session
-        let known = r != "-c" && engines::codex::thread_exists(&launch.env, r);
-        launch.argv.splice(1..1, ["resume".to_string(), if known { r.into() } else { "--last".into() }]);
-        if known {
-            sid = Some(r.to_string());
-        } else if r != "-c" {
-            note = "That Codex session isn't there any more, so this continues the last one in this folder.".into();
-        }
-    }
+    let (mut sid, note) = engine_impl.session_resume(prof, extra, &mut launch, cwd, resume);
     // one process per session (SPEC-unified-interface M1): a second window on it is refused
     let lock = |id: &str| crate::locks::session(ctx, &crate::locks::record(id, engine, name, cwd, "interactive"));
     // and a share of the folder: other windows may join, a headless writing turn may not
@@ -151,7 +101,7 @@ pub fn run(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str, extra: &[String], resume
     };
     let flag = back_flag_path();
     let _ = std::fs::remove_file(&flag);
-    if claude {
+    if engine_impl.reid_flag() {
         launch.env.insert("REID_FLAG".into(), flag.clone()); // only Claude has the /reid command
     }
     launch.env.insert("REID_PROFILE".into(), name.into());
@@ -164,11 +114,7 @@ pub fn run(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str, extra: &[String], resume
         if is_tty() {
             write(&format!("{TERM_RESET}\x1b[?1049l"));
         }
-        let back = match engine {
-            "claude" => "/reid comes back here",
-            "opencode" => "opencode · /exit comes back here",
-            _ => "codex · /quit comes back here",
-        };
+        let back = engine_impl.back();
         if window_file().is_some() {
             errln!("{TEXT3}{back}{R}"); // a session window's bar already names the profile (SPEC-one-look 7.4)
         } else {
@@ -274,11 +220,11 @@ pub fn cmd_statusline(ctx: &Ctx) -> i32 {
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     let input = input.replace("\r\n", "\n").replace('\r', "\n");
-    let data = pyjson::loads(if input.is_empty() { "{}" } else { &input }).ok()
+    let data = json::load(if input.is_empty() { "{}" } else { &input }).ok()
         .and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    let get = |o: &Obj, k: &str| o.get(k).filter(|v| pyjson::truthy(v)).cloned();
+    let get = |o: &Obj, k: &str| o.get(k).filter(|v| json::truthy(v)).cloned();
     let ws = get(&data, "workspace").and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    let dir = get(&ws, "current_dir").or_else(|| get(&data, "cwd")).map(|v| pyjson::py_str(&v)).unwrap_or_else(py::getcwd);
+    let dir = get(&ws, "current_dir").or_else(|| get(&data, "cwd")).map(|v| json::text(&v)).unwrap_or_else(py::getcwd);
     let mut parts = vec![format!("{TEXT}{}{R}", crate::show_path(&dir))];
     if let Some(name) = std::env::var("REID_PROFILE").ok().filter(|n| !n.is_empty()) {
         parts.push(format!("{TEXT2}PROFILE · {}{R}", name.to_uppercase()));
