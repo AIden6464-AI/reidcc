@@ -399,7 +399,14 @@ pub fn run(ctx: &Ctx, cfg: &Obj, turn: &Turn, emit: &mut dyn FnMut(&Event)) -> R
     });
     launch.remove_temps();
     if said.ran {
+        let session = said.session.clone();
         save(&[said.reply_record(turn.profile, engine, model)], emit);
+        // the chat's sidecar: its title, folder, turn count and this profile's session, for the history
+        if let Some(chat) = turn.chat {
+            if let Err(e) = transcript::touch(ctx, chat, turn.folder, turn.profile, engine, session.as_deref(), turn.prompt) {
+                emit(&Event::Note { text: format!("the chat wasn't listed in history: {}", e.0) });
+            }
+        }
     }
     res
 }

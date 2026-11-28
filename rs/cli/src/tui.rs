@@ -408,8 +408,9 @@ impl Tui {
         }
     }
 
-    /// `reid --chat [profile]`: straight into the chat view (the default profile without one), then out.
-    pub fn run_chat(&mut self, profile: Option<&str>) -> i32 {
+    /// `reid --chat [profile] [--resume ID]`: straight into the chat view (the default profile without
+    /// one), then out.
+    pub fn run_chat(&mut self, profile: Option<&str>, chat_id: Option<&str>) -> i32 {
         console::catch_ctrl_c();
         let name = match profile {
             Some(p) => Ok(p.to_string()),
@@ -417,7 +418,7 @@ impl Tui {
                 .or_else(|| profiles(&c).keys().next().map(String::as_str)).unwrap_or_default().to_string()),
         };
         write("[?1049h");
-        let r = name.map_err(Stop::from).and_then(|n| chat::run(self, &n));
+        let r = name.map_err(Stop::from).and_then(|n| chat::run(self, &n, chat_id));
         write(&format!("{R}[?25h[?1049l"));
         match r {
             Ok(()) | Err(Stop::Int) => 0,
@@ -460,7 +461,7 @@ impl Tui {
                         return Ok(());
                     }
                 }
-                "c" => chat::run(self, &name)?,
+                "c" => chat::run(self, &name, None)?,
                 "e" | "right" => self.edit(cfg, name)?,
                 "n" => self.new_profile(&name)?,
                 "x" => self.delete_profile(&cfg, &name)?,

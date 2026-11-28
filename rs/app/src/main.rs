@@ -618,7 +618,8 @@ fn main() {
             update::update_check, settings::settings_get, settings::settings_set, settings::settings_plugins, settings::settings_open, settings::settings_change,
             panel::panel, panel::launcher_control, session::sess_back, session::sess_shrink,
             chat::chat_open, chat::chat_info, chat::chat_send, chat::chat_stop, chat::chat_changed, chat::chat_file_diff,
-            chat::chat_holder, chat::chat_terminal, chat::chat_focus, chat::chat_handoff, chat::chat_tuning
+            chat::chat_holder, chat::chat_terminal, chat::chat_focus, chat::chat_handoff, chat::chat_tuning,
+            chat::chat_history, chat::chat_replay, chat::chat_delete
         ])
         .run(tauri::generate_context!())
         .expect("Reidcc couldn't start");

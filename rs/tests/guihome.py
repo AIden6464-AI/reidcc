@@ -1,5 +1,6 @@
 """The temp Reidcc folder the GUI tests run against (sizes_flow.py, session_flow.py, dock_flow.py,
-settings_flow.py, chat_flow.py, switch_flow.py, opencode_flow.py, codex_resume_flow.py).
+settings_flow.py, chat_flow.py, chat_history_flow.py, switch_flow.py, opencode_flow.py,
+codex_resume_flow.py).
 
 Personas\\, mds\\, json\\ and assets\\ are junctions (read-only), proxy\\ is a copy of its files, codex\\ is
 fresh, reid.json is a copy of the real profiles, reid_state.json is its own. Never touches

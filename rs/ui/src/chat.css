@@ -86,6 +86,13 @@ button:focus { outline: none; }
 .row { display: flex; gap: 8px; padding: 5px 16px; color: var(--text2); }
 .row.sel { background: var(--stone); color: var(--text); }
 .row .r, .kv .r.t3 { margin-left: auto; color: var(--text3); }
+/* history: a title that gives way, the turn count, and a quiet delete */
+#history .row { cursor: pointer; align-items: baseline; }
+#history .row:hover { color: var(--text); }
+#history .row .h { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#history .row .r { flex: none; }
+#history .row .del, #history .row .mini { flex: none; border: 0; background: none; color: var(--text3); font: inherit; padding: 0 2px; cursor: pointer; }
+#history .row .del:hover, #history .row .mini.danger:hover { color: var(--oxide); }
 .kv { display: flex; padding: 2px 16px; color: var(--text2); }
 .kv .r { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; }
 .kv .link { margin: 0; }

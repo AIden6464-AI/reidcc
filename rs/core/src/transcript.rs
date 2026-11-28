@@ -64,12 +64,17 @@ pub fn ask_record(profile: &str, engine: &str, model: &str, ask: &str) -> Value 
 pub struct Recorder {
     parts: Vec<Value>,
     pub ran: bool,
+    /// the session the turn ran in (`Started`), for the chat's sidecar
+    pub session: Option<String>,
 }
 
 impl Recorder {
     pub fn push(&mut self, event: &Event) {
         match event {
-            Event::Started { .. } => self.ran = true,
+            Event::Started { session_id } => {
+                self.ran = true;
+                self.session = Some(session_id.clone());
+            }
             Event::TextDelta { text } => match self.parts.last_mut().and_then(|p| p.get_mut("text")) {
                 Some(Value::String(last)) => last.push_str(text),
                 _ => self.parts.push(json!({"text": text})),
@@ -273,8 +278,12 @@ fn version(argv: Vec<String>, env: &Env, fallback: &str) -> String {
 fn write_lines(path: &Path, lines: &[Value]) -> R<()> {
     std::fs::create_dir_all(path.parent().unwrap_or(path)).map_err(engines::io)?;
     let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    // written beside the target and renamed: a crash mid-write must not leave a truncated session in
-    // the engine's own history, where it lists as a real thread
+    write_atomic(path, &body)
+}
+
+/// Written beside the target and renamed: a crash mid-write must not leave a truncated session in the
+/// engine's own history, or a half-written sidecar, where either would list as real.
+fn write_atomic(path: &Path, body: &str) -> R<()> {
     let tmp = PathBuf::from(format!("{}.tmp", path.display()));
     if let Err(e) = std::fs::write(&tmp, body) {
         let _ = std::fs::remove_file(&tmp);
@@ -284,6 +293,123 @@ fn write_lines(path: &Path, lines: &[Value]) -> R<()> {
         let _ = std::fs::remove_file(&tmp);
         engines::io(e)
     })
+}
+
+/// `<REIDCC_HOME>\chats\<chat>.json`: what the transcript can't say by itself, for the history list.
+fn meta_path(ctx: &Ctx, chat: &str) -> R<String> {
+    if !crate::locks::valid_id(chat) {
+        return err(format!("{chat} isn't a chat id."));
+    }
+    Ok(py::join(&ctx.home, &["chats", &format!("{chat}.json")]))
+}
+
+/// The chat's sidecar, if it has one.
+pub fn meta(ctx: &Ctx, chat: &str) -> Option<Value> {
+    std::fs::read_to_string(meta_path(ctx, chat).ok()?).ok().and_then(|text| serde_json::from_str(&text).ok())
+}
+
+/// One finished turn: the chat's folder, title (its first ask), turn count, engines and the session this
+/// profile resumed. Cheap on purpose: it never re-reads the transcript.
+pub fn touch(ctx: &Ctx, chat: &str, folder: &str, profile: &str, engine: &str, sid: Option<&str>, ask: &str) -> R<()> {
+    let old = meta(ctx, chat).unwrap_or_else(|| json!({}));
+    let now = crate::now_iso();
+    let text = |key: &str| old[key].as_str().filter(|value| !value.is_empty()).map(String::from);
+    // a 0.2.6 chat has a transcript and no sidecar: read it once, for the title, turns and engines it
+    // already has, so reopening one and continuing doesn't lose them or rename it after this turn
+    let records = old.get("id").is_none().then(|| read(ctx, chat));
+    let first_ask = records.as_ref().and_then(|records| {
+        records.iter().find_map(|r| (r["role"] == "user").then(|| r["text"].as_str()).flatten())
+            .filter(|ask| !ask.trim().is_empty()).map(engines::opencode::title)
+    });
+    let created = text("created").unwrap_or_else(|| now.clone());
+    let title = text("title").or(first_ask).unwrap_or_else(|| engines::opencode::title(ask));
+    let folder = text("folder").unwrap_or_else(|| folder.to_string());
+    let turns = match old["turns"].as_u64() {
+        Some(turns) => turns + 1,
+        None => records.as_ref().map_or(1, |records| records.iter().filter(|r| r["role"] == "user").count() as u64).max(1),
+    };
+    let mut list: Vec<String> = match old["engines"].as_array() {
+        Some(engines) => engines.iter().filter_map(|e| e.as_str().map(String::from)).collect(),
+        None => records.as_ref().map(|records| {
+            let mut list: Vec<String> = records.iter().filter_map(|r| r["engine"].as_str()).map(String::from).collect();
+            list.dedup();
+            list
+        }).unwrap_or_default(),
+    };
+    if !engine.is_empty() && !list.iter().any(|e| e == engine) {
+        list.push(engine.to_string());
+    }
+    let mut sids = old["sids"].as_object().cloned().unwrap_or_default();
+    if let Some(sid) = sid.filter(|sid| !sid.is_empty()) {
+        sids.insert(profile.into(), json!(sid));
+    }
+    let meta = json!({"id": chat, "created": created, "updated": now, "folder": folder, "profile": profile,
+                      "title": title, "turns": turns, "engines": list, "sids": sids});
+    let file = meta_path(ctx, chat)?;
+    write_atomic(Path::new(&file), &format!("{meta}\n"))
+}
+
+fn modified_iso(path: &Path) -> String {
+    let ms = std::fs::metadata(path).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+    iso_utc(ms)
+}
+
+/// The chat's sidecar as the history list shows it, or a 0.2.6 chat's transcript read once when it has
+/// none (title, turns and engines are all in the records; the folder isn't).
+fn summary(ctx: &Ctx, chat: &str, file: &Path) -> Option<Value> {
+    if let Some(meta) = meta(ctx, chat) {
+        return Some(meta);
+    }
+    let records = read(ctx, chat);
+    if records.is_empty() {
+        return None;
+    }
+    let ask = |r: &Value| (r["role"] == "user").then(|| r["text"].as_str()).flatten().map(str::to_string);
+    let title = records.iter().find_map(ask).filter(|a| !a.trim().is_empty()).map(|a| engines::opencode::title(&a)).unwrap_or_default();
+    let turns = records.iter().filter(|r| r["role"] == "user").count();
+    let mut list: Vec<String> = records.iter().filter_map(|r| r["engine"].as_str()).map(String::from).collect();
+    list.dedup();
+    Some(json!({"id": chat, "title": title, "folder": "", "updated": modified_iso(file), "profile": "",
+                "turns": turns, "engines": list, "sids": {}}))
+}
+
+/// Every chat with a transcript, newest first.
+pub fn chats(ctx: &Ctx) -> Vec<Value> {
+    let dir = py::join(&ctx.home, &["chats"]);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return vec![] };
+    let mut out: Vec<Value> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let id = name.strip_suffix(".json").or_else(|| name.strip_suffix(".jsonl")).unwrap_or_default();
+        if !crate::locks::valid_id(id) || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let transcript = path(ctx, id).unwrap_or_default();
+        if !Path::new(&transcript).is_file() {
+            continue; // a sidecar with no conversation
+        }
+        if let Some(row) = summary(ctx, id, Path::new(&transcript)) {
+            out.push(row);
+        }
+    }
+    out.sort_by(|a, b| b["updated"].as_str().unwrap_or_default().cmp(a["updated"].as_str().unwrap_or_default()));
+    out
+}
+
+/// Remove a chat's sidecar and transcript. The engines' own sessions are not touched.
+pub fn delete(ctx: &Ctx, chat: &str) -> R<()> {
+    let (transcript, sidecar) = (path(ctx, chat)?, meta_path(ctx, chat)?);
+    let mut removed = false;
+    for file in [transcript, sidecar] {
+        match std::fs::remove_file(&file) {
+            Ok(()) => removed = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(engines::io(e)),
+        }
+    }
+    if removed { Ok(()) } else { err(format!("There's no chat {chat} to delete.")) }
 }
 
 /// The folder Claude Code keeps `folder`'s sessions in: its path with every other character a dash. Past
@@ -572,6 +698,60 @@ mod tests {
         assert!(write_lines(&dir.join("not a dir").join("s.jsonl"), &[json!({"a": 1})]).is_err());
         assert!(!dir.join("not a dir.tmp").exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_chat_is_listed_from_its_sidecar_or_its_transcript() {
+        let home = std::env::temp_dir().join(format!("reid_chatmeta_{}", uuid::Uuid::new_v4().simple()));
+        let ctx = Ctx::at(&home.to_string_lossy());
+        assert!(chats(&ctx).is_empty(), "no chats folder yet");
+
+        // 0.2.6 made transcripts with no sidecar: they still list, without a folder
+        append(&ctx, "old", &[
+            json!({"role": "user", "engine": "claude", "text": "  what is this  \nthen more"}),
+            json!({"role": "assistant", "engine": "claude", "parts": [{"text": "a launcher"}]}),
+            json!({"role": "user", "engine": "codex", "text": "and next"}),
+            json!({"role": "assistant", "engine": "codex", "parts": [{"text": "more"}]}),
+        ]).unwrap();
+        let list = chats(&ctx);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["title"], "what is this", "the first ask, one line");
+        assert_eq!(list[0]["turns"], 2);
+        assert_eq!(list[0]["engines"], json!(["claude", "codex"]));
+        assert_eq!(list[0]["folder"], "");
+
+        // touch fills the sidecar; the title stays the first ask, the engines add up, sids per profile
+        touch(&ctx, "old", r"C:\w", "cl", "claude", Some("sid-1"), " ignored ").unwrap();
+        let m = meta(&ctx, "old").unwrap();
+        assert_eq!((m["folder"].as_str(), m["turns"].as_u64()), (Some(r"C:\w"), Some(2)), "the two turns it already had");
+        assert_eq!(m["sids"]["cl"], "sid-1");
+        touch(&ctx, "old", r"C:\w", "cx", "codex", Some("sid-2"), "second ask").unwrap();
+        let m = meta(&ctx, "old").unwrap();
+        assert_eq!(m["title"], "what is this");
+        assert_eq!(m["turns"], 3);
+        assert_eq!(m["engines"], json!(["claude", "codex"]));
+        assert_eq!((m["sids"]["cl"].as_str(), m["sids"]["cx"].as_str()), (Some("sid-1"), Some("sid-2")));
+
+        // a sidecar with no transcript is not a chat; the list sorts newest first by its own `updated`
+        append(&ctx, "new", &[json!({"role": "user", "text": "newer"})]).unwrap();
+        touch(&ctx, "new", r"C:\w", "cl", "opencode", None, "newer").unwrap();
+        let set_updated = |chat: &str, when: &str| {
+            let file = meta_path(&ctx, chat).unwrap();
+            let mut m = meta(&ctx, chat).unwrap();
+            m["updated"] = json!(when);
+            write_atomic(Path::new(&file), &m.to_string()).unwrap();
+        };
+        set_updated("old", "2026-11-28T10:00:00.000Z");
+        set_updated("new", "2026-11-28T11:00:00.000Z");
+        assert_eq!(chats(&ctx).iter().map(|c| c["id"].as_str().unwrap()).collect::<Vec<_>>(), ["new", "old"]);
+
+        // delete takes the sidecar and the transcript, and says so when there's nothing left
+        delete(&ctx, "old").unwrap();
+        assert!(meta(&ctx, "old").is_none());
+        assert!(read(&ctx, "old").is_empty());
+        assert!(delete(&ctx, "old").is_err());
+        assert_eq!(chats(&ctx).len(), 1);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

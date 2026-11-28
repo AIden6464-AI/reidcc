@@ -49,8 +49,9 @@ pub fn session_exists(env: &Env, cwd: &str, id: &str) -> bool {
     run_capture(&argv, env, Some(cwd), ASK_TIMEOUT).is_some_and(|(code, _, _)| code == 0)
 }
 
-/// A session's name in OpenCode's own list: the ask's first line, up to 60 characters.
-fn title(ask: &str) -> String {
+/// A session's name in OpenCode's own list: the ask's first line, up to 60 characters. Also the title a
+/// chat's sidecar shows in Reidcc's history.
+pub(crate) fn title(ask: &str) -> String {
     let line = ask.trim().lines().next().unwrap_or_default().trim();
     match line.char_indices().nth(60) {
         Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
