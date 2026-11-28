@@ -16,7 +16,7 @@ Reidcc is a launcher built on Claude Code, Codex and OpenCode for people who wan
 **Status:** Windows 10 and 11 · **beta** (everything is) · installer and self-updates from
 [Releases](https://github.com/AIden6464-AI/reidcc/releases/latest) · **docs:** [aiden6464-ai.github.io/reidcc](https://aiden6464-ai.github.io/reidcc/) (built from `site\`).
 
-**Branches:** `dev` (this one) has everything: specs, vision, the Python original, proxy, tests. ACA moved to its own repo.
+**Branches:** `dev` (this one) has everything: specs, vision, the Python art tools, proxy, tests. ACA moved to its own repo.
 [`main`](https://github.com/AIden6464-AI/reidcc/tree/main) is the user-facing subset, rebuilt from
 `dev` on every push (`.github/workflows/publish-main.yml`, README from `.github/main/README.md`). Work and
 pull requests go to `dev`; releases are tagged on `main`.
@@ -80,21 +80,17 @@ Items marked *local* are created on your machine and never committed (see `.giti
 
 ```text
 reidcc\
-├─ app\               local: the Python original's build (the author's older setup)
-├─ python\            the Python original, which rs\ was ported from 1:1 (parity tests still read it)
-│  ├─ reid.py         TUI, CLI and engine
-│  ├─ reid_gui.py     the app window
-│  └─ build\          build.ps1 + spec + make_assets.py (rebuild app\ after editing the source)
+├─ app\               local: the retired Python app's build (the author's older setup)
+├─ python\            the tools that make the art (make_assets.py: gate and emblem frames, TUI art,
+│                     reidcc.ico, site cuts) beside build.ps1 and the spec for the retired Python app
 ├─ rs\                the app: reid.exe (CLI + TUI) and Reidcc.exe (window), what the installer ships since 0.2.0
 │                     (core\, cli\, app\ = Tauri, ui\ = the window's TypeScript, tests\ = acceptance flows)
 ├─ vision\            how Reidcc looks and talks: palette, design & motion, voice, branding\ art
 │  ├─ SPEC-vision-v1.md  vision version 1: sizes, session windows, snap, headless, rigs (session window and snap betas built)
-│  ├─ Spec\           proxy, gate (built), tui (proposed), codex-opencode (both built),
-│                     codex-signin-persona (built), codex-proxy (built), rust-rewrite (stage 0 built),
-│                     rust-tui-gui (1:1 TUI + GUI in Rust, built, shipping since 0.2.0), app,
-│                     github-repo (installer + updater, built), unified-interface (Step 0 and Milestones 1,
-│                     2, 2B, 2C built on dev), plugins, github-pages (website, built in site\;
-│                     the mock it was ported from is in Spec\github-pages\mock\)
+│  ├─ Spec\           the specs (app, github-repo / github-pages, unified-interface, tui, plugins,
+│  │                  codex-proxy, review, reddit), with archive\ holding the ones 0.2.7 retired
+│  │                  (rust-rewrite, rust-tui-gui, one-look, one-window, form, hand, gate, proxy,
+│  │                  codex-signin-persona, codex-opencode, 0.2.6, user-trial, website-0.2.5, agent-cli)
 │  └─ ads\            one post per subreddit, with the posting rules and order
 ├─ site\             the website: VitePress landing page + docs, deployed by .github\workflows\pages.yml
 ├─ assets\            banner.png, gate frames (gate_*.png) and TUI half-block gate frames (tui\gate_*.json.gz)
@@ -125,7 +121,7 @@ reidcc\
 - **Typed in a terminal** (`reid`) → **TUI** in that terminal.
 - **Started as an app** (Start Menu or desktop `Reidcc`, or `Reidcc.exe`) → **GUI** window.
 - **Any arguments** → CLI. `reid --gui` / `reid --tui` force one (from a terminal, `--gui` detaches the window).
-- **Rebuilding:** see [Build from source](#build-from-source). The Python original rebuilds with `python\build\build.ps1` into `app\`.
+- **Rebuilding:** see [Build from source](#build-from-source). The Python app is retired since 0.2.7; `python\build\` stays only as the art tool (gate and emblem frames, TUI art, the icon, site cuts).
 
 ### One screen and the gate
 
@@ -240,8 +236,8 @@ Reidcc runs on Rust since 0.2.0 (`rs\`: Tauri 2 + TypeScript + `portable-pty` + 
 
 | Stage | Status | Details |
 |---|---|---|
-| **Stage 0 · core + CLI** | Built | `rs\core`, `rs\cli` (`reid.exe`, 153/154 byte-identical parity with Python) |
-| **Stage 1 · 1:1 TUI + GUI** | Built, shipping since 0.2.0 | 48/48 TUI parity, 175/175 GUI `reid.json` parity (`rs\target\release\Reidcc.exe`) |
+| **Stage 0 · core + CLI** | Built | `rs\core`, `rs\cli` (`reid.exe`); the Python app is retired on dev for 0.2.7 |
+| **Stage 1 · 1:1 TUI + GUI** | Built, shipping since 0.2.0 | `reid.exe`'s TUI and `Reidcc.exe`'s window (`rs\target\release\Reidcc.exe`); matched the Python app 1:1 until 0.2.7 |
 | **Stage 2 · session windows** | Beta built in Rust | Embedded ConPTY + xterm.js window with Telemetry Bar and drag shimmer |
 | **Stage 3 · snap and fuse** | Beta built in Rust | Drag session windows together for a shared frame of up to four live panes. Drag the frame header to move them together or a pane header to pull it out. |
 | **Vision v1 · sizes** | Built in Rust | The launcher has three sizes: `main` (`Alt+1`), `medium` (the form, drag it narrow) and `small` (`Alt+2`), plus the `pod` (`Alt+3`, or drag it small): a capsule with one slot per running session. To do: a key for medium, and the pod as a toggle |

@@ -1,17 +1,17 @@
-"""The temp Reidcc folder the GUI tests run against (gui_parity.py, gui_shots.py).
+"""The temp Reidcc folder the GUI tests run against (sizes_flow.py, session_flow.py, dock_flow.py,
+settings_flow.py, chat_flow.py, switch_flow.py, opencode_flow.py, codex_resume_flow.py).
 
-Like parity.py's make_home: personas\\, mds\\, json\\ and assets\\ are junctions (read-only), proxy\\ is
-a copy of its files, codex\\ is fresh, reid.json is a copy of the real profiles, reid_state.json is
-its own. Never touches E:\\reidcc\\reid.json or reid_state.json.
+Personas\\, mds\\, json\\ and assets\\ are junctions (read-only), proxy\\ is a copy of its files, codex\\ is
+fresh, reid.json is a copy of the real profiles, reid_state.json is its own. Never touches
+E:\\reidcc\\reid.json or reid_state.json.
 """
 import os, sys, json, shutil, subprocess, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REIDCC = os.path.dirname(os.path.dirname(HERE))
-PYDIR = os.path.join(REIDCC, "python")
 RELEASE = os.environ.get("REIDCC_BIN") or os.path.join(REIDCC, "rs", "target", "release")  # REIDCC_BIN: test another build
 LINKED = ("personas", "mds", "json", "assets")
-# check names hold → and ·: a cp1252 console would crash printing them (tui_parity.py does the same)
+# check names hold → and ·: a cp1252 console would crash printing them
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
@@ -223,15 +223,3 @@ class Tauri:
             pass
         self.proc.kill()  # our own process, by its handle
         self.proc.wait()
-
-
-def python_core(root):
-    """Import the Python app in this process, pointed at the temp home. Call once per process."""
-    for k, v in env_for(root).items():
-        os.environ[k] = v
-    os.environ.pop("EDITOR", None)
-    sys.path.insert(0, PYDIR)
-    import reid
-    import reid_gui
-    assert reid.HOME == os.path.join(root, "home"), reid.HOME
-    return reid, reid_gui

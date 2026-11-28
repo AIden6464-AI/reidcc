@@ -30,7 +30,7 @@ except ImportError:
     raise
 sys.path.insert(0, HERE)
 import guihome  # noqa: E402
-from tui_parity import Term  # noqa: E402
+from term import Term  # noqa: E402
 
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
 CLAUDE_PROJECTS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")

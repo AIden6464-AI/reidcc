@@ -81,6 +81,29 @@ a post, a trial run with stand-in users.
 Reidcc means Reid for Claude Code, the launcher. Reid command center is the app on top of it. Together
 they are "Reid's tools" (voice §1, 11-23).
 
+## Archived specs (moved 2026-11-28, 0.2.7)
+
+0.2.7 retired the Python app and the harnesses that pinned Rust to it, so the specs whose work is in the
+code, or that a newer spec replaced, moved to `archive\`. The thread tables above keep their names; this is
+where they live now, and what each one did.
+
+| Spec | What it did |
+|---|---|
+| [SPEC-rust-rewrite](archive/SPEC-rust-rewrite.md) | the plan and build order for Rust (stages 0–4: sizes, session windows, snap, rigs) |
+| [SPEC-rust-tui-gui](archive/SPEC-rust-tui-gui.md) | the 1:1 TUI + GUI port, and the parity tests that pinned them |
+| [SPEC-one-look](archive/SPEC-one-look.md) | one shared look: `tokens.css`, the 36 px bar, the chat and session window styling |
+| [SPEC-one-window](archive/SPEC-one-window.md) | the launcher docked beside a session (RC, `Alt+1` / `Alt+2`) |
+| [SPEC-form](archive/SPEC-form.md) | medium's form, and views that push instead of cutting |
+| [SPEC-hand](archive/SPEC-hand.md) | the emblem as medium's opening |
+| [SPEC-gate](archive/SPEC-gate.md) | the gate's opening (rise → ignite → through → hand-off) |
+| [SPEC-proxy](archive/SPEC-proxy.md) | the per-profile proxy, from the `claude-*.cmd` launchers to profile fields |
+| [SPEC-codex-signin-persona](archive/SPEC-codex-signin-persona.md) | Codex sign-in, persona and memory |
+| [SPEC-codex-opencode](archive/SPEC-codex-opencode.md) | Codex's engine row, then OpenCode (milestone 2 shipped in 0.2.6) |
+| [SPEC-0.2.6](archive/SPEC-0.2.6.md) | OpenCode as the third engine, and the full context switch |
+| [SPEC-user-trial](archive/SPEC-user-trial.md) ([results](archive/SPEC-user-trial-results-2026-11-23.md)) | the stand-in-user trial, its findings and the 13 fixes |
+| [SPEC-website-0.2.5](archive/SPEC-website-0.2.5.md) | the 0.2.5 website pass |
+| [SPEC-agent-cli](archive/SPEC-agent-cli.md) | Reid command center on top of Reidcc; replaced by SPEC-unified-interface |
+
 ## What's built and what's waiting
 
 - **Built and shipping:** the Rust app, Codex parity (sign-in, persona, memory, proxy), OpenCode, the carried

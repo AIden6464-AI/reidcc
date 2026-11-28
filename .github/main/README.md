@@ -124,7 +124,7 @@ cd ..; cargo build --release                  # reid.exe (terminal) + Reidcc.exe
 Run `rs\target\release\Reidcc.exe` or `reid.exe`. They use the same `%USERPROFILE%\Reidcc` folder
 as an installed copy (set `REIDCC_HOME` to use another). Tests: `cargo test --workspace` in `rs\`.
 
-This branch has what you need to use and build Reidcc. Specs, design docs, the Python original and
+This branch has what you need to use and build Reidcc. Specs, design docs, the Python art tools and
 the dev tools are on the [`dev`](https://github.com/AIden6464-AI/reidcc/tree/dev) branch, which is
 also where pull requests go.
 
