@@ -2,7 +2,7 @@
 
 Every Reidcc release. Newest first. Everything is beta.
 
-## 0.2.7 beta · unreleased: chat history, and a cleaner day-to-day
+## 0.2.7 beta · 2026-11-28: chat history, and a cleaner day-to-day
 
 ### Added
 - **Chat history, in the window.** A `history` sidebar lists this folder's past chats. Pick one and its
