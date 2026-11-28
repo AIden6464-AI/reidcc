@@ -25,7 +25,7 @@ pub fn find_claude() -> R<String> {
     err("Can't find Claude Code. If it's updating, this clears in a moment; otherwise install it.")
 }
 
-pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>) -> R<Launch> {
+pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, prepare: bool) -> R<Launch> {
     let settings_field = text(prof, "settings");
     if settings_field.to_lowercase().ends_with(".toml") {
         return err(format!("{settings_field} is a Codex sign-in file. Pick a Claude one, or use subscription."));
@@ -90,9 +90,15 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
         if statusline && !m.contains_key("statusLine") {
             m.insert("statusLine".into(), serde_json::json!({"type": "command", "command": ctx.statusline_command()}));
         }
-        // the pid in the name tells sweep_temps the file belongs to a session that's still running
-        settings = py::mkstemp(&format!("reid_settings_{}_", std::process::id()), ".json", &json::pretty(&merged)).map_err(io)?;
-        temps.push(settings.clone());
+        // the pid in the name tells sweep_temps the file belongs to a session that's still running;
+        // a preview (prepare=false) shows the flag without writing the file (SPEC-0.2.7 4.3)
+        settings = if prepare {
+            let file = py::mkstemp(&format!("reid_settings_{}_", std::process::id()), ".json", &json::pretty(&merged)).map_err(io)?;
+            temps.push(file.clone());
+            file
+        } else {
+            format!("reid_settings_{}.json", std::process::id())
+        };
     }
     if !settings.is_empty() {
         argv.extend(["--settings".into(), settings]);
@@ -107,16 +113,21 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
     }
     let prompt = persona + &memory::memory_block(ctx, cfg, prof).map_err(io)?;
     if !py::strip(&prompt).is_empty() {
-        let pfile = match py::mkstemp(&format!("reid_prompt_{}_", std::process::id()), ".md", &prompt) {
-            Ok(p) => p,
-            Err(e) => {
-                for t in &temps {
-                    let _ = std::fs::remove_file(t);
+        let pfile = if prepare {
+            let file = match py::mkstemp(&format!("reid_prompt_{}_", std::process::id()), ".md", &prompt) {
+                Ok(p) => p,
+                Err(e) => {
+                    for t in &temps {
+                        let _ = std::fs::remove_file(t);
+                    }
+                    return Err(io(e));
                 }
-                return Err(io(e));
-            }
+            };
+            temps.push(file.clone());
+            file
+        } else {
+            format!("reid_prompt_{}.md", std::process::id())
         };
-        temps.push(pfile.clone());
         argv.extend([if replace { "--system-prompt-file" } else { "--append-system-prompt-file" }.into(), pfile]);
     }
 
@@ -161,8 +172,8 @@ impl super::Engine for Claude {
         "Claude Code"
     }
 
-    fn build(&self, ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, _prepare: bool) -> R<Launch> {
-        build(ctx, cfg, name, prof, extra, cwd)
+    fn build(&self, ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, prepare: bool) -> R<Launch> {
+        build(ctx, cfg, name, prof, extra, cwd, prepare)
     }
 
     fn exists(&self, _env: &Env, _cwd: &str, id: &str) -> bool {
@@ -290,5 +301,28 @@ impl LineParser for Lines {
             }
             _ => vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_writes_no_temp_files() {
+        // SPEC-0.2.7 4.3: the launcher checks a profile as you type; that must not write settings or
+        // prompt files it then deletes
+        let home = std::env::temp_dir().join(format!("reid_preview_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("p.md"), "# persona").unwrap();
+        let ctx = Ctx::at(&home.to_string_lossy());
+        let cfg = serde_json::json!({"profiles": {"main": {"model": "sonnet", "persona": "p.md", "memory": true}}});
+        let prof = cfg["profiles"]["main"].as_object().unwrap();
+        let launch = build(&ctx, cfg.as_object().unwrap(), "main", prof, &[], Some(&home.to_string_lossy()), false).unwrap();
+        assert!(launch.temps.is_empty(), "a preview writes nothing: {:?}", launch.temps);
+        let launch = build(&ctx, cfg.as_object().unwrap(), "main", prof, &[], Some(&home.to_string_lossy()), true).unwrap();
+        assert!(!launch.temps.is_empty(), "a real launch writes its prompt file");
+        launch.remove_temps();
+        let _ = std::fs::remove_dir_all(home);
     }
 }
