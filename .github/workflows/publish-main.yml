@@ -56,4 +56,5 @@ jobs:
           git push
 
       - name: Delete the publish branch
+        working-directory: dev
         run: git push origin --delete publish
