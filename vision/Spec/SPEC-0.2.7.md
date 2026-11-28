@@ -300,6 +300,31 @@ mixed with feature work").
 | Stray test processes | `rs\tests\guihome.py` (`Tauri`) | before a GUI run, kill `reid.exe`/`Reidcc.exe` started from `C:\Temp\reidgui_*` (a hung window holds the shared CDP port) |
 | Clippy clean | `core\win.rs:259,267,274,275`; `core\engines\codex.rs:204,474,505`; `core\proxy.rs:11,19` | 4 `not_unsafe_ptr_arg_deref` errors, 3 `type_complexity`, 2 boolean simplifications; `cargo clippy --workspace --all-targets` green |
 
+
+### Stage 4 as built (2026-11-28, in progress)
+
+- **4.1 one Engine trait**: `engines::Engine` (build, exists, stream_args, session_resume, parser,
+  models, own_guard, back), and `engines::of(name)` the one lookup. Each engine module holds its own
+  `LineParser` and its argv/resume/guard code; `stream.rs`'s `Parser` only relativizes tool paths;
+  `session.rs`, `tuning.rs` and the launch check stop matching names. Statusline had no shared branch:
+  each build already writes its own. Tests: `cargo test --workspace`; `opencode_flow` 19/19;
+  `chat_history_flow` 15/15; `codex_resume_flow` 13/14 (the miss is the Claude plan).
+- **4.2 a typed Profile and serde_json**: `profile::Profile` owns the raw object, so unknown and
+  hand-edited keys survive every save (two tests, plus a `save_json` round-trip test with a `future`
+  key and a hand-edited flag). `pyjson.rs` is gone; `json.rs` wraps serde_json and keeps Python-style
+  text/truthiness for the screens. reid.json keeps its layout and key order. **Still open**: the
+  deeper `py.rs` trim (its Windows path helpers, `normcase`/`abspath`, stay).
+- **4.3a one `kill_tree`**: core session, proxy stop and the window's session end call
+  `win::kill_tree(pid)`; the callers keep their own waits.
+- **4.3b a preview writes nothing**: Claude's build takes `prepare`; with false it pushes the
+  `--settings`/`--system-prompt-file` flags with `reid_` placeholders instead of writing temp files. A
+  test asserts an empty temp list for a preview and a real file for a launch.
+- **4.3c `thread_of` reads today and yesterday** (local dates, civil-date helper tested at month and
+  year ends). `shortcut:` a window left open for days is the case it misses.
+- **Still to do**: OpenCode's title after the turn (needs the caller: the `reid --stream` process exits
+  before a detached thread could finish), Restart Manager `ERROR_MORE_DATA`, `trim_memory` cap/test,
+  the duplicate `claude-stripped.cmd`, stray `reidgui_*` process cleanup in `guihome`, and clippy.
+
 ### 4.4 Done when
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets` both clean.
 - All flows green, run one at a time.
