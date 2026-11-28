@@ -4,7 +4,7 @@ use crate::engines::{self, engine_of};
 use crate::term::{is_tty, write, BRONZE, OXIDE, R, TERM_RESET, TEXT, TEXT2, TEXT3};
 use crate::{errln, load_config, out, profile, profiles, proxy, json, py, remember_session, Ctx, Obj, R as Res};
 use serde_json::Value;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 pub fn back_flag_path() -> String {
@@ -27,8 +27,7 @@ pub fn session_exists(sid: &str) -> bool {
 }
 
 fn kill_tree(child: &mut std::process::Child) {
-    let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &child.id().to_string()])
-        .stdout(Stdio::null()).stderr(Stdio::null()).status();
+    crate::win::kill_tree(child.id());
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
         if child.try_wait().ok().flatten().is_some() {

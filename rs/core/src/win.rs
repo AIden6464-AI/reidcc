@@ -300,3 +300,12 @@ pub fn startfile(path: &str) {
     let (op, p) = (wide("open"), wide(path));
     unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), p.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
 }
+
+/// End a process and everything under it, the way closing a Windows Terminal tab does. Used wherever
+/// Reidcc has to take an engine down with its parent (SPEC-0.2.7 4.3: one copy, not three).
+pub fn kill_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()])
+        .creation_flags(0x0800_0000)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}

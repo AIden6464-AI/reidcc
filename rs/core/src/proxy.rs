@@ -185,8 +185,7 @@ pub fn stop(px: Option<&mut Proxy>) {
     if let Some(job) = px.job.take() {
         crate::win::job_kill(job);
     } else {
-        let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &px.child.id().to_string()])
-            .stdout(Stdio::null()).stderr(Stdio::null()).status();
+        crate::win::kill_tree(px.child.id());
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && px.child.try_wait().ok().flatten().is_none() {
