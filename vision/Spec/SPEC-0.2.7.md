@@ -321,9 +321,21 @@ mixed with feature work").
   test asserts an empty temp list for a preview and a real file for a launch.
 - **4.3c `thread_of` reads today and yesterday** (local dates, civil-date helper tested at month and
   year ends). `shortcut:` a window left open for days is the case it misses.
-- **Still to do**: OpenCode's title after the turn (needs the caller: the `reid --stream` process exits
-  before a detached thread could finish), Restart Manager `ERROR_MORE_DATA`, `trim_memory` cap/test,
-  the duplicate `claude-stripped.cmd`, stray `reidgui_*` process cleanup in `guihome`, and clippy.
+- **4.3d a fire-and-forget title**: `opencode::set_title` spawns `opencode api session.update` detached
+  (CREATE_NO_WINDOW, outside the engine's kill-on-close job, no wait), so GUI, TUI and `reid --stream`
+  all stop paying the ~1 s in one place. `opencode_flow` waits for the title before checking it: 19/19.
+- **4.3e Restart Manager grows**: `file_holders` asks for the needed slot count and retries on
+  `ERROR_MORE_DATA` (three tries); a test opens a file here and gets this process back.
+- **4.3f `trim_memory`**: the audit's test (long, non-ASCII memory; pinned facts and newest journal
+  lines kept; within the limit plus the gap line).
+- **4.3g one `claude-stripped`**: the root copy went; the prompt-remover's maintained launcher stays.
+- **4.3h stray test processes**: `guihome.Tauri()` kills only `Reidcc.exe`/`reid.exe` whose path is
+  under `C:\Temp\reidgui_*` before starting, so a dead run's hung window can't hold the CDP port.
+- **4.3i clippy**: `cargo clippy --workspace --all-targets` prints nothing. The job helpers are unsafe
+  fns with `# Safety` docs, `provider`/add-on rows have type aliases, boolean and let-else
+  simplifications applied, and the hardcoded `0x0800_0000` became `windows_sys::CREATE_NO_WINDOW`.
+- **Still open**: the deeper `py.rs` trim (4.2's second half), and the resize *script* from Stage 3
+  (pywinpty's setwinsize doesn't reach the app here).
 
 ### 4.4 Done when
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets` both clean.
