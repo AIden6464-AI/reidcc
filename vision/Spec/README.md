@@ -32,7 +32,7 @@ whole thread: **never get in the way of the native CLI.**
 | 11-19 | SPEC-vision-v1 (in `vision\`) | "I can resize it [...] three different sizes [...] orchestrator mode or something" | sizes, session windows, snap, pod built as betas; headless not built; orchestrator moved to SPEC-agent-cli |
 | 11-19 | SPEC-rust-rewrite | "Rust?" ... "the rust part one spec and the ideas in one spec" | stages 0–3 built; stage 4 (rigs) beta 11-23 ("Ya build that as you can"); headless not built |
 | 11-20 | SPEC-rust-tui-gui | "ok 1:1 tui and gui spec that" | built; Rust ships since 0.2.0; parity pinned to `reid.py` until 0.2.7 |
-| 11-28 | SPEC-0.2.7 | 0.2.6 shipped, and the TUI is still pinned to the Python app: "Retire Python parity", "chat history replay", "TUI refinement", then the parked cleanup | built on dev 11-28 · release candidate · stages 1–4, `py.rs` trim and the scripted resize still open |
+| 11-28 | SPEC-0.2.7 | 0.2.6 shipped, and the TUI is still pinned to the Python app: "Retire Python parity", "chat history replay", "TUI refinement", then the parked cleanup | released 11-28 (v0.2.7) · stages 1–4, `py.rs` trim and the scripted resize still open |
 
 **Why:** the vision (snap, shimmer, session windows) needed a real window toolkit: "This is why we're
 building in Rust." It was ported 1:1 first so nothing broke, and the Python app is now only the parity

@@ -1,6 +1,7 @@
 # SPEC: 0.2.7 (retire the Python reference, reopen chats, refine the TUI, settle the internals)
 
-Status: built on `dev` 2026-11-28 (stages 1–3 and 4.1–4.3i); release candidate, not released. Rev 1. Follows
+Status: released 2026-11-28 as 0.2.7 beta (tag `v0.2.7` on main `9f55a21`; built on dev through `553de94`,
+stages 1–3 and 4.1–4.3i). Rev 1. Follows
 0.2.6 beta (shipped 2026-11-28: dev `4354db4`,
 main `6d40e47`, tag `v0.2.6`). Builds on `SPEC-unified-interface.md` (chat, `--stream`, the switch) and
 `SPEC-0.2.6.md` (the transcript, `chats\`, the carried switch).
