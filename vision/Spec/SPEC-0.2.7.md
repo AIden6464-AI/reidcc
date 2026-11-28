@@ -241,6 +241,26 @@ change here no longer needs a Python screen to match.
 scroll/resize, the Ctrl+C×2 fast-exit check, and light menu polish. **No full menu rewrite.** Not in Stage 3:
 the banner art (built), the settings view in the TUI, mouse support.
 
+### Stage 3 as built (2026-11-28)
+
+- **Tool rows**: three or more in a row fold into `ran N commands` (or `N tool calls` when a row isn't a
+  shell). ↵ on an **empty** composer opens them, and with them the end of each tool's output when the turn
+  came from a transcript (replayed turns keep it; a live `--stream` turn doesn't, by design). ↵ again folds
+  them. The composer's placeholder says `↵ shows tools` once a turn has any.
+- **Opening history with a draft**: `/history` (and `/chats`) clear the box and open the picker; **Ctrl+P**
+  opens it and leaves the draft in the box. Ctrl+H is unchanged (empty composer, no running turn).
+- **Scroll**: `home` was added to `end`, `pgup`/`pgdn` and `up`/`down`; the view stays at the bottom while new
+  text arrives unless it has been scrolled up, and every frame is laid out from the current width, so a resize
+  re-wraps on the next frame.
+- **Ctrl+C twice**: checked in a console of its own (`rs\tests\ctrl_c_probe.py` drives a real console with
+  pywin32, because a ConPTY never delivers a console event); the TUI exits 0 within the 15 s wait. The
+  behavior is the same as 0.2.6 (one press is enough; the check presses twice as a person would).
+- **Not scripted**: the resize sequence. pywinpty's `setwinsize` did not reach the app's console size in this
+  harness (the screen stayed at the old grid), so resize stays a manual check. The layout code itself has been
+  width-driven since 0.2.0.
+- **Tests**: `tui_history_flow.py` 18/18, on OpenCode and Codex only: replay, folds and their output, both
+  history aliases, Ctrl+C, exit.
+
 ---
 
 ## Stage 4: structural and parked cleanup
