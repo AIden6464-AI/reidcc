@@ -54,3 +54,24 @@ pub fn memory_block(ctx: &Ctx, cfg: &Obj, prof: &Obj) -> std::io::Result<String>
          {text}\n# ============================================================\n",
         py::abspath(&path)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_keeps_the_pinned_facts_and_the_newest_journal_lines() {
+        let mut text = format!("# Memory\n\n{PINNED}\n- The sky is blue.\n\n{JOURNAL}\n");
+        for i in 0..200 {
+            text += &format!("- 2026-11-{:02} - entry {i} with an accent é\n", (i % 28) + 1);
+        }
+        let trimmed = trim_memory(&text, 600);
+        assert!(trimmed.starts_with("# Memory"), "the head stays");
+        assert!(trimmed.contains(PINNED) && trimmed.contains("The sky is blue."), "pinned facts stay: {trimmed}");
+        assert!(trimmed.contains("entry 199"), "the newest journal line survives");
+        assert!(!trimmed.contains("entry 0 "), "the oldest does not");
+        assert!(trimmed.chars().count() <= 680, "the gap line and head are the only slack: {}", trimmed.chars().count());
+        // under the limit: untouched, non-ASCII and all
+        assert_eq!(trim_memory("short é", 100), "short é");
+    }
+}
