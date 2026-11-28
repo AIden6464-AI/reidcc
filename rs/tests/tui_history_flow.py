@@ -119,6 +119,62 @@ def main():
         check("5 the sidecar kept the chat through the reopen, and counted the follow-up",
               meta.get("title", "").startswith("Remember the word") and meta.get("turns") == 3
               and meta.get("engines") == ["opencode", "codex"] and all(meta["sids"].get(p) for p in (OC, CX)), meta)
+
+        # ---- Stage 3: tool folds, the history aliases, and Ctrl+C --------------------------------
+        fixture = str(uuid.uuid4())
+        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        records = [
+            {"role": "user", "profile": OC, "engine": "opencode", "model": "", "text": "run three commands"},
+            {"role": "assistant", "profile": OC, "engine": "opencode", "model": "", "parts": [
+                {"tool": "shell", "summary": "echo ONE", "output": "ONE"},
+                {"tool": "shell", "summary": "echo TWO", "output": "TWO"},
+                {"tool": "shell", "summary": "echo THREE", "output": "THREE"},
+                {"text": "done."}]},
+        ]
+        with open(os.path.join(home, "chats", fixture + ".jsonl"), "w", encoding="utf-8") as f:
+            for record in records:
+                f.write(json.dumps(record) + "\n")
+        json.dump({"id": fixture, "created": now, "updated": now, "folder": work, "profile": OC,
+                   "title": "run three commands", "turns": 1, "engines": ["opencode"], "sids": {}},
+                  open(os.path.join(home, "chats", fixture + ".json"), "w", encoding="utf-8"))
+
+        term = Term([os.path.join(bin_, "reid.exe"), "--chat", "--resume", fixture], work, env, COLS, ROWS)
+        term.settle(first=8)
+        text = term.text()
+        check("6 three tool calls in a row fold into one line", "ran 3 commands" in text and "echo ONE" not in text, text[-900:])
+        term.send("\r")  # empty composer: show the rows and their output's end
+        term.settle()
+        text = term.text()
+        check("6 ↵ shows them, with the output the transcript kept", "echo ONE" in text and "ONE" in text and "THREE" in text, text[-900:])
+        term.send("\r")
+        term.settle()
+        check("6 ↵ again folds them", "ran 3 commands" in term.text(), term.text()[-400:])
+
+        term.send("draft")
+        term.send("\x10")  # ctrl+p, with a draft in the box
+        term.settle()
+        check("7 ctrl+p opens history with a draft in the composer", "history" in term.text() and "filter" in term.text(), term.text()[-500:])
+        term.send("\x1b")
+        term.settle()
+        for _ in range(5):
+            term.send("\x7f")  # clear the draft
+        term.send("/history\r")
+        term.settle()
+        check("7 /history opens it too, and clears the box", "filter" in term.text() and "run three commands" in term.text(), term.text()[-500:])
+        term.send("\x1b")
+        term.settle()
+        term.send("\x1b")  # and again, out of the chat view
+        rc = term.wait_exit(20)
+        check("7 esc leaves the TUI cleanly", rc == 0, rc)
+
+        # ---- Ctrl+C twice, in a console of its own (pywin32; the TUI's own console) ----------------
+        out = os.path.join(root, "ctrl_c.txt")
+        helper = shutil.which("python") or sys._base_executable
+        if os.path.exists(helper):
+            subprocess.run([helper, os.path.join(HERE, "ctrl_c_probe.py"), os.path.join(bin_, "reid.exe"), fixture, out],
+                           env=env, timeout=90, capture_output=True)
+        code = open(out).read().strip() if os.path.exists(out) else "not run"
+        check("8 ctrl+c twice leaves the TUI at once", code == "0", code)
     finally:
         if term:
             term.kill()
