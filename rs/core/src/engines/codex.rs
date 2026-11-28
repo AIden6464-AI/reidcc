@@ -383,8 +383,44 @@ pub fn thread_exists(env: &Env, id: &str) -> bool {
 /// The thread a running Codex writes: a thread file changed since `since` and held open by `root` or a
 /// process under it, so two windows in one folder each find their own (never "the newest thread").
 /// Subagent threads (guardian…) are skipped. `skip` keeps files already known to be someone else's.
+
+/// `sessions\YYYY\MM\DD` for a day `back` days from today (local, as Codex names them).
+fn day_dir(env: &Env, back: i64) -> PathBuf {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut st) };
+    // civil date -> days since 1970-01-01 and back (Howard Hinnant), so month and year ends just work
+    let (y, m, d) = (st.wYear as i64, st.wMonth as i64, st.wDay as i64);
+    let z = days_from_civil(y, m, d) - back + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    PathBuf::from(py::join(&codex_home(env), &["sessions", &format!("{year:04}"), &format!("{month:02}"), &format!("{day:02}")]))
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 pub fn thread_of(env: &Env, root: u32, since: SystemTime, skip: &mut HashSet<PathBuf>) -> Option<String> {
-    for p in thread_files(env) {
+    // today and yesterday only: a session's thread file is created when it starts, and this looks while
+    // it runs, so a window left open for days is the one case it would miss (SPEC-0.2.7 4.3c)
+    let recent: Vec<PathBuf> = [0, 1].iter().map(|back| day_dir(env, *back)).filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten()
+        .map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("rollout-") && n.ends_with(".jsonl") }))
+        .collect();
+    for p in recent {
         if skip.contains(&p) || std::fs::metadata(&p).and_then(|m| m.modified()).map_or(true, |m| m < since) {
             continue;
         }
@@ -677,5 +713,19 @@ impl LineParser for Lines {
             _ => return vec![],
         };
         vec![event]
+    }
+}
+
+#[cfg(test)]
+mod day_tests {
+    use super::days_from_civil;
+
+    #[test]
+    fn civil_days_run_from_the_epoch_and_cross_month_and_year_ends() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 2, 29), 11016);
+        assert_eq!(days_from_civil(2026, 11, 28), 20785);
+        assert_eq!(days_from_civil(2027, 1, 1), 20819);
+        assert_eq!(days_from_civil(2026, 3, 1) - 1, days_from_civil(2026, 2, 28), "the day before March 1");
     }
 }
