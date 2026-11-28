@@ -180,6 +180,30 @@ should be the source of truth for reopening too.
     `profile <name> deleted · pick a profile to continue`; picking another profile and sending continues
     (the switch carries the transcript, as any switch does).
 
+### Stage 2 as built (2026-11-28)
+
+- **The sidecar** is `chats\<uuid>.json` with `id`, `created`, `updated`, `folder`, `profile`, `title`,
+  `turns`, `engines` and `sids`. `transcript::touch` writes it once per finished turn (after the reply record),
+  atomically, and never re-reads the transcript except for a 0.2.6 chat that has none: then it reads once to
+  keep the title, turn count and engines, and writes the sidecar. A stopped turn still has its ask, so it
+  counts; a refused one has neither.
+- **Core**: `transcript::meta`, `touch`, `chats` (newest first; a transcript with no sidecar lists from the
+  records, without a folder), `delete` (sidecar and transcript; a missing one of the two is fine, both missing
+  is an error), `Recorder::session` (the `Started` id). `opencode::title` is shared with the sidecar's title.
+- **CLI**: `reid chats` (id, title, folder name, turns, engines); `reid --chat --resume <id|last>`.
+- **GUI**: a `history` section at the top of the chat's right sidebar, the current folder's chats first; the
+  chat id rides in the URL (`chat.html?id=N&chat=<id>`), so a reload replays the same chat (review #8);
+  `chat_history`, `chat_replay` and `chat_delete` commands; delete offers `keep` first; the created session ids
+  are restored to `sids`, and a deleted profile shows the quiet note and leaves any other profile pickable.
+- **TUI**: the same list behind Ctrl+H. The console reports Ctrl+H and Backspace as the same byte (0x08), so it
+  opens history only when the composer is empty and no turn is running; otherwise it still deletes. Type to
+  filter, ↵ opens, esc closes. Replayed turns draw as asks, replies, tool rows and dividers; the switch divider
+  from history doesn't claim `.reid/handoff.md` (that only follows a live switch).
+- **Tests**: `chat_history_flow.py` 15/15 and `tui_history_flow.py` 11/11, both on OpenCode and Codex only
+  (no Claude quota needed), plus unit tests for the sidecar, the list fallback, sorting, delete and the TUI
+  filter. The live flows check the reopen, the reload, a follow-up on the resumed session, a switch after the
+  reopen, and delete with `keep`.
+
 ---
 
 ## Stage 3: TUI refinement (after parity is retired)
