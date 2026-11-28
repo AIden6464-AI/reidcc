@@ -1,6 +1,6 @@
 # Specs: what each one is, and why Reidcc moved the way it did
 
-Checked against the code 2026-11-23. Each spec's own status line is the detail; this page is the map.
+Checked against the code 2026-11-28. Each spec's own status line is the detail; this page is the map.
 Newest direction wins: where an older spec disagrees, it now says what replaced it.
 
 ## The six threads
@@ -18,8 +18,7 @@ hitting a wall, going public, or outside voices. That's the "why".
 | 11-23 | SPEC-user-trial (+ results) | "act like there new users [...] what can be pushed more like a custom cli that sits on top" | run · 13/13 fixes done on dev, not released |
 | 11-23 | SPEC-agent-cli | the trial plus his Discord poll: "The agent cli that sits on top of agent clis" | idea · Reid command center, a separate app on top of Reidcc · outside reviews added 11-25 (Part 7: plumbing, what Reidcc needs) · command center replaced by SPEC-unified-interface |
 | 11-25 | SPEC-unified-interface (+ `.html` page) | Reid's Rev 4 blueprint: one GUI + TUI straight over Claude Code and Codex, no boss AI ("no NVIDIA SLI") | draft vision · Step 0 (Codex resume both ways) and Milestone 1 (reid --stream, Switch, OS locks; core + CLI) built on dev 11-25, hardened 74e8484; Milestone 2 decisions (Part 6) and a design-pass mock (`unified-interface/mock/`) in, awaiting Reid; next: Milestone 2 UI |
-| 11-27 | SPEC-0.2.6 | "The handoff.md that's not a full context switch this is 02.6" · "O and the opencode engine" · "Deterministic but [...] just shove the context it self around" | built on dev 11-27; shipped 2026-11-28 (`v0.2.6`) |
-| 11-28 | SPEC-0.3.0 | vision v1's last pieces (headless, the pod toggle, rigs' keys) plus the form work deferred out of 0.2.5, then plugin install and off | proposed |
+| 11-27 | SPEC-0.2.6 | "The handoff.md that's not a full context switch this is 02.6" · "O and the opencode engine" · "Deterministic but [...] just shove the context it self around" | built 11-27 · released 11-28 as 0.2.6 beta (`v0.2.6`) |
 
 **Why it moved this way:** every step came from using Codex inside Reidcc and finding the gap with Claude
 (greyed fields, then the refused proxy). Once Codex came close to Claude, the next question was more
@@ -32,7 +31,8 @@ whole thread: **never get in the way of the native CLI.**
 |---|---|---|---|
 | 11-19 | SPEC-vision-v1 (in `vision\`) | "I can resize it [...] three different sizes [...] orchestrator mode or something" | sizes, session windows, snap, pod built as betas; headless not built; orchestrator moved to SPEC-agent-cli |
 | 11-19 | SPEC-rust-rewrite | "Rust?" ... "the rust part one spec and the ideas in one spec" | stages 0–3 built; stage 4 (rigs) beta 11-23 ("Ya build that as you can"); headless not built |
-| 11-20 | SPEC-rust-tui-gui | "ok 1:1 tui and gui spec that" | built; Rust ships since 0.2.0 |
+| 11-20 | SPEC-rust-tui-gui | "ok 1:1 tui and gui spec that" | built; Rust ships since 0.2.0; parity pinned to `reid.py` until 0.2.7 |
+| 11-28 | SPEC-0.2.7 | 0.2.6 shipped, and the TUI is still pinned to the Python app: "Retire Python parity", "chat history replay", "TUI refinement", then the parked cleanup | planned 11-28 · stages 1–4, open choices for Reid |
 
 **Why:** the vision (snap, shimmer, session windows) needed a real window toolkit: "This is why we're
 building in Rust." It was ported 1:1 first so nothing broke, and the Python app is now only the parity
@@ -73,7 +73,7 @@ a post, a trial run with stand-in users.
 |---|---|---|---|
 | 11-17 | SPEC-proxy | the `proxy\claude-*.cmd` launchers turned into profile fields | built |
 | 11-21 | SPEC-plugins | "make ACA its own repo, make it a plugin, make a spec for plugins" | step 1 built; install / switch not built |
-| 11-22 | (palette §5) | "install plugins like in the settings and auto detect if it's codex or Claude" | goes into 0.3.0 (`SPEC-0.3.0.md` §5); changes SPEC-plugins' "Codex: not yet" |
+| 11-22 | (palette §5) | "install plugins like in the settings and auto detect if it's codex or Claude" | not built; changes SPEC-plugins' "Codex: not yet" |
 | 11-23 | SPEC-codex-proxy | thread 1 | built |
 
 ### 6. The name
@@ -83,15 +83,14 @@ they are "Reid's tools" (voice §1, 11-23).
 
 ## What's built and what's waiting
 
-- **Built and shipping:** the Rust app, Codex parity (sign-in, persona, memory, proxy), OpenCode and the
-  carried switch (0.2.6), the form, the gate and emblem openings, the repo / installer / updater, the site.
-- **Specced, waiting on Reid's pick:** plugin install / switch, headless run strips, the pod toggle, the TUI
-  gaps, the Reddit post. All of those are in `SPEC-0.3.0.md` except the TUI gaps and the Reddit post.
-- **Beta, built 11-23:** rigs (save a snapped frame, open it from medium); headless panes and a key per rig
-  wait for 0.3.0.
-- **Ideas:** the command center (a separate app).
-- **0.2.7:** cleanup under the hood (one engine interface, a typed profile model, `python/` and the tracked
-  test screenshots retired), then archive the built specs.
+- **Built and shipping:** the Rust app, Codex parity (sign-in, persona, memory, proxy), OpenCode, the carried
+  switch, the form, the gate and emblem openings, the repo / installer / updater, the site.
+- **Specced, waiting on Reid's pick:** 0.2.7's stages 1–4 (and their open choices), the 13 trial fixes, the
+  8 review fixes, the TUI gaps, plugin install / switch, the size rename, the Reddit post.
+- **Beta, built 11-23:** rigs (save a snapped frame, open it from medium).
+- **Ideas:** headless mode, the command center.
+- **0.2.7:** retire the Python reference and its parity harnesses, untrack the test shots, archive the built
+  specs, then chat history replay, TUI refinement, and the parked structural cleanup (`SPEC-0.2.7.md`).
   > "keep rolling on SPEC-0.2.6 and save spec archiving for 0.2.7" (Reid, 2026-11-27)
 
 **Flag:** the things that block a public launch (trial fixes 1–4 are about an hour; the review fixes;
