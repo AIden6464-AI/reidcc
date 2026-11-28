@@ -60,6 +60,17 @@ In a chat you can also type it, in the window or the terminal:
 | `/effort default` | back to the profile's own |
 | `/model` or `/effort` | opens tune |
 
+## History
+
+The window keeps every chat. Its **history** sidebar lists this folder's past chats; pick one and its turns,
+tool lines and `switch →` dividers come back, with the engine sessions it used. The chat's id is in the
+window's URL, so a reload brings the same chat back. `×` deletes a chat, with `keep` beside it; a chat whose
+profile was deleted still replays, and another profile can carry on from it.
+
+In a terminal: `reid chats` lists them; `reid --chat --resume <id|last>` opens one. Inside the chat,
+`ctrl+h` (on an empty composer), `ctrl+p` or `/history` opens the picker: type to filter, `↵` opens, `esc`
+closes.
+
 ## In a terminal
 
 `c` in the TUI, or `reid --chat [profile]`, opens the same chat in text.
@@ -71,3 +82,6 @@ In a chat you can also type it, in the window or the terminal:
 | `ctrl+t` | open terminal |
 | `ctrl+d` | the diff |
 | `ctrl+e` | tune |
+| `ctrl+h` / `ctrl+p` / `/history` | past chats |
+| `↵` (empty composer) | show folded tool calls and their output |
+| `home` | jump to the top |

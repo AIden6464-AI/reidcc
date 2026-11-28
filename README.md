@@ -128,7 +128,10 @@ reidcc\
 The flow is `folder → profile → open gate` in both the GUI and the TUI. The profile list and every field of the selected profile stay visible on one screen, and changes save as you make them.
 
 - **Keys (GUI):** `Enter` on the profile list opens the gate · `Ctrl+Enter` opens the gate from anywhere · `Ctrl+O` picks a folder · `Ctrl+R` resumes · `Esc` clears a message.
-- **Keys (TUI):** `↵ open gate · r resume · e edit · n new · x delete · d default · w pick folder · m memory · 1–9 jump · q quit`
+- **Keys (TUI):** `? open gate · r resume · c chat · e edit · n new · x delete · d default · w pick folder · m memory · 1–9 jump · q quit`
+- **In the chat (TUI):** `ctrl+h` (empty composer), `ctrl+p` or `/history` opens past chats · `↵` on an
+  empty composer shows folded tool calls and their output · `home` jumps to the top · `ctrl+e` tune ·
+  `ctrl+r` read-only · `ctrl+t` open terminal · `ctrl+d` the diff
 - **The gate:** hovering or focusing `open gate` / `resume` shows a faint blueprint ghost of the gate over the launcher. Pressing it starts the session while the gate opens, in a Reidcc session window (the Python original opened Windows Terminal). Any key or click skips the animation.
 
 <p align="center">
@@ -144,6 +147,8 @@ reid -c / reid "do X"   Anything that isn't a profile goes to the default profil
 reid --resume [profile] Resume the last session (Claude Code, Codex or OpenCode), with that profile or its own
 reid --resume <profile> --id ID   Resume that session, in this folder
 reid --chat [profile]   Chat with Claude Code, Codex or OpenCode in this folder, in the terminal
+reid --chat --resume <id|last>   Reopen a chat with its turns and engine sessions
+reid chats              List past chats (id, title, folder, turns, engines)
 reid --stream <profile> [--read-only] [--resume ID] [--with JSON] [--switch-from PROFILE] PROMPT
                         Run one headless turn and print its events as JSON lines
 reid --dry [-v] [profile]   Show the exact command and proxy plan (-v: the prompt and settings files too)
@@ -247,7 +252,8 @@ Reidcc runs on Rust since 0.2.0 (`rs\`: Tauri 2 + TypeScript + `portable-pty` + 
 | **Unified interface · Milestone 2** | GUI and TUI built on `dev` | **open chat** (beside resume) opens a chat window on the launcher's folder and profile: one composer over Claude Code and Codex, each turn a `reid --stream` child. It streams text and tool lines, `stop` kills the turn, and after a write turn a collapsible **changed** block (from git) opens to each file's diff. Picking another profile turns `send` into `switch → <engine>`, with a `.reid/handoff.md` divider. **open terminal** resumes that session in a session window. Lock refusals show in the composer (`focus window`, `send read-only`). Acceptance test 41/41. In the TUI, `c` (or `reid --chat [profile]`) opens the same chat in text: tab picks the profile, ctrl+r read-only, ctrl+t open terminal, ctrl+d the diff. Acceptance test 40/40 |
 | **Unified interface · Milestone 2C** | Built on `dev` | Model, effort, MCP servers and plugins. In the launcher, **tune** beside the model sets a profile's effort and turns single MCP servers and plugins off or on (profile keys `effort`, `mcp_off`, `plugins`). In a chat, **tune** (TUI: ctrl+e) changes model, effort, servers and plugins for that chat's turns only; reid.json stays as it is |
 | **0.2.5 beta polish** | Released 2026-11-27 | Turns read `edits` or `read-only`, and the composer says what the next turn may do before you send (`edits · no shell` for Claude, `edits · shell` for Codex). Three or more tool lines in a row fold into one (`ran N commands ›`). Context and cost show only when the engine reports them. The chat column caps at 720px, centred. `--text3` is `#7F7A73`, clearing 4.5:1 contrast |
-| **0.2.6 beta** | Release candidate on `dev` | **OpenCode** is the third engine: session windows, chat, `reid --stream`, resume, persona and memory, model and effort, read-only through its own permissions. **Switching** engines in a chat now carries the whole conversation into a session of the next engine, tool calls with their output's end; when an engine won't take or resume it, the chat goes as text and says so |
+| **0.2.6 beta** | Released 2026-11-28 | **OpenCode** is the third engine: session windows, chat, `reid --stream`, resume, persona and memory, model and effort, read-only through its own permissions. **Switching** engines in a chat now carries the whole conversation into a session of the next engine, tool calls with their output's end; when an engine won't take or resume it, the chat goes as text and says so |
+| **0.2.7 beta** | Release candidate on `dev` | **Chat history**: the chat window's `history` sidebar replays a chat's turns, tool lines and switches with its engine sessions; the id in the URL survives a reload; `×` deletes with `keep`; a deleted profile still replays. `reid chats`, `reid --chat --resume <id|last>`, and `ctrl+h`/`ctrl+p`/`/history` in the TUI. **TUI**: folded tool calls with `↵`, `home`. Retired the Python app and parity harnesses (`python\build\` stays), untracked 61 test shots, archived 14 specs, one `Engine` trait, a typed lossless `Profile`, and clean clippy |
 
 <p align="center">
   <img src="docs/session-window.png" alt="Reidcc session window beta" width="900" />

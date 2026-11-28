@@ -2,7 +2,43 @@
 
 Every Reidcc release. Newest first. Everything is beta.
 
-## 0.2.6 beta · unreleased: OpenCode, and switching that carries the conversation
+## 0.2.7 beta · unreleased: chat history, and a cleaner day-to-day
+
+### Added
+- **Chat history, in the window.** A `history` sidebar lists this folder's past chats. Pick one and its
+  turns, tool lines and `switch →` dividers come back, with the engine sessions it used. The chat's id
+  rides in the window's URL, so a reload replays the same chat. `×` deletes a chat with `keep` beside it,
+  and a chat whose profile was deleted still replays with a quiet note.
+- **Chat history, in the terminal.** `reid chats` lists them; `reid --chat --resume <id|last>` opens one;
+  Ctrl+H (on an empty composer), Ctrl+P, or `/history` opens the picker, type to filter, ↵ opens.
+- **Tool folds in the TUI.** Three or more tool calls in a row fold into `ran N commands` (or `N tool
+  calls`); ↵ on an empty composer shows them and the end of their output. `home` scrolls to the top.
+
+### Changed
+- Retired the Python app (`reid.py`, `reid_gui.py`) and the parity harnesses (`parity.py`,
+  `gui_parity.py`, `tui_parity.py`). `python\build\` stays: it is still the art tool (gate and emblem
+  frames, TUI art, the icon, site cuts).
+- The 61 test screenshots in `gui_shots\`, `session_shots\` and `dock_shots\` are no longer tracked; the
+  flows still write them locally.
+- 14 superseded specs moved to `vision\Spec\archive\`, linked from `vision\Spec\README.md`.
+- One `Engine` trait behind Claude Code, Codex and OpenCode, and a typed `Profile` that keeps every key it
+  doesn't know, so hand-edited or newer `reid.json` fields survive every save. `pyjson.rs` is gone;
+  `json.rs` uses serde_json and keeps `reid.json`'s layout and key order.
+- `cargo clippy --workspace --all-targets` is warning-free.
+
+### Fixed
+- One `win::kill_tree` replaces the three copies of the taskkill call.
+- A profile preview writes no temp files, so checking a profile as you type leaves nothing behind.
+- Codex's thread lookup reads today's and yesterday's session folders, not every day.
+- OpenCode's title update runs detached, so a turn no longer waits about a second for it.
+- Restart Manager answers of any size are read (`ERROR_MORE_DATA` retries), so a file held by many
+  processes still reports its holders.
+- `trim_memory` has its test: pinned facts stay, the newest journal lines stay, the rest is trimmed.
+- The duplicate `claude-stripped.cmd` is gone; the prompt-remover's maintained launcher stays.
+- GUI tests kill a previous run's stray `Reidcc.exe`/`reid.exe` before starting, so a hung window can't
+  hold the shared debug port.
+
+## 0.2.6 beta · 2026-11-28: OpenCode, and switching that carries the conversation
 
 ### OpenCode
 - **OpenCode** is the third engine, beside Claude Code and Codex. Pick it on a profile's `name` row.
