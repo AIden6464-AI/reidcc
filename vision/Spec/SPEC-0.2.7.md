@@ -74,7 +74,9 @@ a second place to keep correct for nothing. Removing it also takes the largest s
 
 ### 1.2 Delete the parity harnesses
 
-- Delete `rs\tests\parity.py`, `rs\tests\gui_parity.py`, `rs\tests\tui_parity.py`.
+- Delete `rs\tests\parity.py`, `rs\tests\gui_parity.py`, `rs\tests\tui_parity.py`, and `rs\tests\gui_shots.py`
+  (it screenshots `reid_gui.py` beside `Reidcc.exe`; with the Python app gone there is nothing to put on the
+  left).
 - What stays and becomes the whole test story: `sizes_flow`, `settings_flow`, `session_flow`, `dock_flow`,
   `gui_flow`, `chat_flow`, `tui_chat_flow`, `switch_flow`, `opencode_flow`, `milestone1_flow`,
   `codex_resume_flow`, plus `cargo test --workspace`.
@@ -95,7 +97,8 @@ a second place to keep correct for nothing. Removing it also takes the largest s
 - Move to `vision\Spec\archive\` every spec whose work is built and whose behavior is in the code, or that a
   newer spec replaced. Keep the ones still steering (`SPEC-vision-v1`, the palette, design and voice docs,
   `SPEC-tui` until Stage 3, `SPEC-0.2.7` itself).
-- Proposed first list (for sign-off, open choice 5): `SPEC-rust-rewrite`, `SPEC-rust-tui-gui`,
+- The list, approved 2026-11-28 (Reid: "Approved—move the 14 superseded specs into vision/Spec/archive/
+  and link them from vision/Spec/README.md"): `SPEC-rust-rewrite`, `SPEC-rust-tui-gui`,
   `SPEC-one-look`, `SPEC-one-window`, `SPEC-form`, `SPEC-hand`, `SPEC-gate`, `SPEC-proxy`,
   `SPEC-codex-signin-persona`, `SPEC-codex-opencode`, `SPEC-0.2.6`, `SPEC-user-trial` (+ results),
   `SPEC-website-0.2.5`, `SPEC-agent-cli` (replaced by `SPEC-unified-interface`).
@@ -134,22 +137,32 @@ should be the source of truth for reopening too.
   engine changes.
 - `reid chats` lists them in the terminal; `reid --chat --resume <id|last>` opens one.
 
-### 2.3 GUI
+### 2.3 Retention and delete
+
+- Chats are kept indefinitely; there is **no auto-purge** (Reid, 2026-11-28).
+- **Manual delete** on a chat row, in the GUI and the TUI, with `keep` beside `delete` (the pattern the profile
+  delete uses). It removes the sidecar and the transcript, and nothing else: no engine session is deleted, and
+  a chat's native sessions keep their own lives in each engine's store.
+- A chat whose folder is gone still lists and replays, read-only, and says so when sending.
+
+### 2.4 GUI
 
 - `chat_info` gains `chats` (the list for this folder first, then the rest) and the window's `chatId` comes
   from the request: `chat.html?id=<window>&chat=<chat id>`; a new chat gets a uuid and writes its sidecar on
   its first turn.
-- A `history` control in the chat window opens a picker (rows: title, `n turns · engines`, time). Choosing one
-  replays the transcript: user and assistant text as they were, tool lines folded as today, a `switch → <engine>`
-  divider wherever the reply's engine changes, and the composer ready with `sids` restored from the meta.
-- **Open choice 1** decides whether the picker is in the chat window, the launcher, or both.
+- **The picker is the chat window's right sidebar** (Reid, 2026-11-28: "In the chat window's right sidebar
+  (past chats for the current folder), not on the launcher"): a `history` section above the chat's own
+  `sids`/tune content, listing past chats for the current folder (rows: title, `n turns · engines`, time).
+  Choosing one replays the transcript: user and assistant text as they were, tool lines folded as today, a
+  `switch → <engine>` divider wherever the reply's engine changes, and the composer ready with `sids` restored
+  from the meta. The launcher gets nothing new.
 
-### 2.4 TUI
+### 2.5 TUI
 
 - The same list behind a key in `reid --chat` (proposal: `ctrl+h`), with type-to-filter, ↵ to open, `esc` back.
 - `reid --chat --resume <id>` and `--resume last` open a chat directly, so a shell can reopen one.
 
-### 2.5 Acceptance (`chat_replay_flow.py`, plus `tui_chat_flow.py`)
+### 2.6 Acceptance (`chat_replay_flow.py`, plus `tui_chat_flow.py`)
 
 1. A disposable git repo; three turns: Claude (codeword), switch to Codex, switch to OpenCode.
 2. Close the chat window. Reopen it from history (GUI: the picker through CDP; TUI: `ctrl+h` through winpty).
@@ -161,6 +174,11 @@ should be the source of truth for reopening too.
 6. Reload the page: `__chat.state().sids` comes back from the meta, and the window is still the same chat.
 7. A chat whose sidecar is missing still lists and replays (from the transcript), without `sids`.
 8. A chat whose folder is gone renders read-only and says so when sending.
+9. Deleting a chat (with `keep` offered) removes its sidecar and transcript and nothing else; the list loses
+   the row, and the engines' own sessions are untouched.
+10. A chat whose profile was deleted still replays, with the quiet note
+    `profile <name> deleted · pick a profile to continue`; picking another profile and sending continues
+    (the switch carries the transcript, as any switch does).
 
 ---
 
@@ -171,7 +189,7 @@ should be the source of truth for reopening too.
 change here no longer needs a Python screen to match.
 
 ### 3.1 Chat history and browsing
-- The picker from 2.4, plus the same list in the launcher's `chats` view; type-to-filter, newest first.
+- The picker from 2.5, plus the same list in the launcher's `chats` view; type-to-filter, newest first.
 - Opening a chat shows where it came from: `folder · profile · engine` per turn, dividers for switches.
 
 ### 3.2 Tool lines
@@ -195,9 +213,9 @@ change here no longer needs a Python screen to match.
 - Reopen a replayed three-engine chat, filter the picker by a word, expand a tool row, resize 80×24 → 120×40 →
   80×24 with the same text, and exit with Ctrl+C twice inside 2 s, with the engine's session written down.
 
-Which SPEC-tui items belong here is **open choice 3**; the proposal is: history/browsing, tool lines,
-scroll/resize, keys, and type-to-filter. Not in Stage 3: the banner art (built), the settings view in the TUI,
-mouse support.
+**Scope, signed off 2026-11-28:** history picker + replay in the TUI chat, cleaner tool display, smooth
+scroll/resize, the Ctrl+C×2 fast-exit check, and light menu polish. **No full menu rewrite.** Not in Stage 3:
+the banner art (built), the settings view in the TUI, mouse support.
 
 ---
 
@@ -218,9 +236,10 @@ mixed with feature work").
 - `struct Profile` with the fields the screens use (name, engine, model, sign-in, persona, mode, memory,
   proxy, tools, mcp, the switches, extra args) and one validation path (`profile::check` returns typed
   errors, not strings).
-- Trim `py.rs` / `pyjson.rs` to what is genuinely needed: **keep `normcase` / `abspath`** for Windows folder
-  lock keys (`C:\Work`, `c:\work\` and `C:/Work` are one folder — the test stays), keep one small writer for
-  `reid.json`'s formatting, and move everything else to `Path`, `fmt::Write` and `serde_json`.
+- **`pyjson.rs` goes** (Reid, 2026-11-28): once `Profile` is typed, `serde_json` covers reading and a small
+  writer covers `reid.json`'s formatting. `py.rs` is trimmed to the Windows helpers that are still genuinely
+  needed — **keep `normcase` / `abspath`** for folder lock keys (`C:\Work`, `c:\work\` and `C:/Work` are one
+  folder, and the test stays).
 - Why: the Python-shaped helpers are the last part of the repo that exists for a program we are deleting.
 
 ### 4.3 The parked list
@@ -257,7 +276,7 @@ mixed with feature work").
 ## Build order
 
 1. Stage 1 (1.1 → 1.3 → 1.4, then 1.2's test deletions once nothing imports them).
-2. Stage 2 (2.1–2.2 core, then 2.3 GUI, then 2.4 TUI, then 2.5).
+2. Stage 2 (2.1–2.3 core, then 2.4 GUI, then 2.5 TUI, then 2.6).
 3. Stage 3.
 4. Stage 4, one commit per item.
 
@@ -265,19 +284,17 @@ Each stage ends on `dev`, committed, not pushed; releases stay Reid's call.
 
 ---
 
-## Open choices for Reid
+## Decisions (signed off 2026-11-28)
 
-1. **Where the chat history picker lives (GUI).** Proposal: a `history` control in the chat window's bar, since
-   the chat is where the transcript matters; the launcher could also resume the last chat. Sign off?
-2. **Retention and delete.** Proposal: keep every chat, list the newest 20 per folder in the picker, and offer
-   `delete` on a row (with `keep` beside it, the pattern the profile delete uses). A chat whose folder is gone
-   still lists, read-only. Older than N days auto-prune? (No, by default.)
-3. **Which SPEC-tui items are Stage 3.** Proposal: history/browsing, compact tool rows, scroll/resize, keys and
-   Ctrl+C×2, type-to-filter. Leave out: settings in the TUI, mouse support, a new banner. Sign off?
-4. ~~Where the Python tools live~~ — answered 2026-11-28: "Keep all of the tools from python". `python\build\`
-   stays as it is; only `reid.py`, `reid_gui.py` and `__pycache__\` go.
-5. **The archive list.** The 14 names in 1.4 — anything to keep out (or add)?
-6. **`py.rs` / `pyjson.rs` cut.** Proposal: keep `normcase`/`abspath` for lock keys and one `reid.json`
-   formatter; delete the rest. Sign off?
-7. **Reopening a chat whose profile was deleted** (a meta `sids` entry with no profile). Proposal: replay it,
-   list the missing profile as `gone`, and refuse a switch into it with the profile's own error.
+1. **GUI history picker:** the chat window's right sidebar, at the top, listing past chats for the current
+   folder. Nothing on the launcher. (2.4)
+2. **Retention and delete:** keep chats indefinitely by default; manual delete per chat, with `keep` beside it;
+   no auto-purge. (2.3)
+3. **Stage 3 TUI scope:** history picker + replay in the TUI chat, cleaner tool display, smooth scroll/resize,
+   the Ctrl+C×2 fast-exit check, and light menu polish — no full menu rewrite. (3.5)
+4. **Archive list:** approved; the 14 specs move to `vision\Spec\archive\` and are linked from
+   `vision\Spec\README.md`. (1.4)
+5. **`py.rs` / `pyjson.rs`:** `pyjson.rs` is removed once `Profile` is typed (`serde_json` instead); `py.rs`
+   keeps only the Windows helpers still needed, `normcase`/`abspath` included for the lock keys. (4.2)
+6. **Deleted profile on reopen:** replay the history with the quiet note
+   `profile <name> deleted · pick a profile to continue`, so another profile can take over. (2.6)
