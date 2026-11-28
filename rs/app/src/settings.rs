@@ -173,9 +173,9 @@ fn change_home(st: &App, dir: &str) -> String {
     if !st.test { // tests never touch the real user environment
         // setx and reg write HKCU\Environment and tell Windows, so the next Reidcc start sees it
         let r = if back {
-            std::process::Command::new("reg").args(["delete", r"HKCU\Environment", "/v", "REIDCC_HOME", "/f"]).creation_flags(0x0800_0000).status()
+            std::process::Command::new("reg").args(["delete", r"HKCU\Environment", "/v", "REIDCC_HOME", "/f"]).creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW).status()
         } else {
-            std::process::Command::new("setx").args(["REIDCC_HOME", dir]).creation_flags(0x0800_0000).status()
+            std::process::Command::new("setx").args(["REIDCC_HOME", dir]).creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW).status()
         };
         if !r.is_ok_and(|s| s.success()) {
             return format!("Couldn't save REIDCC_HOME for {dir}. Nothing changed.");

@@ -1097,7 +1097,6 @@ fn shown_len(line: &str) -> i64 {
 }
 
 /// The chat view on `profile` in the TUI's folder; back to the caller when you leave it (esc).
-
 pub(super) fn run(tui: &mut Tui, profile: &str, chat_id: Option<&str>) -> T<()> {
     let cfg = load_config(tui.ctx)?;
     let all: Vec<(String, String)> = profiles(&cfg).iter()

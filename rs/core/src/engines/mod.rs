@@ -27,6 +27,7 @@ pub trait Engine: Sync {
     fn name(&self) -> &'static str;
     /// the tool's name in sentences ("replace Codex's prompt")
     fn tool(&self) -> &'static str;
+    #[allow(clippy::too_many_arguments)] // the profile, its name, the context, the rest: all needed
     fn build(&self, ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd: Option<&str>, prepare: bool) -> R<Launch>;
     fn exists(&self, env: &Env, cwd: &str, id: &str) -> bool;
     fn stream_args(&self, prof: &Obj, turn: &Turn, own: &[String], launch: &mut Launch, resume: Option<&str>) -> Option<String>;

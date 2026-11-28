@@ -350,7 +350,7 @@ pub fn sess_back(app: AppHandle, id: u32, note: String) {
     }
     // only the window in front turns into Reidcc; one ending behind (or minimized, or while Reidcc is docked
     // in another window) closes and the launcher says so, as before
-    let front = host.hwnd().is_ok_and(|h| unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == h.0 as _);
+    let front = host.hwnd().is_ok_and(|h| std::ptr::eq(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }, h.0 as _));
     if !front || crate::panel::docked_in(&app).is_some_and(|l| l != host.label()) {
         return sess_close(app, id, Some(note));
     }

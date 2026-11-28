@@ -209,7 +209,7 @@ pub async fn chat_send(st: crate::S<'_>, chats: State<'_, Chats>, id: u32, profi
     use std::os::windows::process::CommandExt;
     let mut child = Command::new(&cli[0]).args(&args).current_dir(&c.folder)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .creation_flags(0x0800_0000).spawn().map_err(|e| format!("Couldn't start reid ({e})."))?;
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW).spawn().map_err(|e| format!("Couldn't start reid ({e})."))?;
     let (mut stdin, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     std::thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());

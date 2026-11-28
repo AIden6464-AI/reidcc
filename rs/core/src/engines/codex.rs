@@ -66,7 +66,7 @@ pub fn run_capture(argv: &[String], env: &Env, cwd: Option<&str>, timeout: Durat
     use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW); // CREATE_NO_WINDOW
     if let Some(c) = cwd.filter(|c| !c.is_empty()) {
         cmd.current_dir(c);
     }
@@ -202,7 +202,8 @@ fn toml_py_str(v: &toml::Value) -> String {
 
 /// A codex\*.toml sign-in file -> (["key=value", ...] for -c, env). Tables become dotted keys so
 /// they merge into Reid's Codex config instead of replacing it; [env] goes into the environment.
-pub fn provider(path: &str) -> R<(Vec<(String, String)>, Vec<(String, String)>)> {
+pub type Pairs = Vec<(String, String)>;
+pub fn provider(path: &str) -> R<(Pairs, Pairs)> {
     let raw = std::fs::read(path).map_err(io)?;
     // The wording is toml's, not tomllib's (a known stage-0 gap); the location matches Python's.
     let located = |s: &str, e: toml::de::Error| match e.span() {
@@ -380,10 +381,6 @@ pub fn thread_exists(env: &Env, id: &str) -> bool {
     !id.is_empty() && thread_files(env).iter().any(|p| p.to_string_lossy().ends_with(&format!("-{id}.jsonl")))
 }
 
-/// The thread a running Codex writes: a thread file changed since `since` and held open by `root` or a
-/// process under it, so two windows in one folder each find their own (never "the newest thread").
-/// Subagent threads (guardian…) are skipped. `skip` keeps files already known to be someone else's.
-
 /// `sessions\YYYY\MM\DD` for a day `back` days from today (local, as Codex names them).
 fn day_dir(env: &Env, back: i64) -> PathBuf {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -414,6 +411,9 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// The thread a running Codex writes: a thread file changed since `since` and held open by `root` or a
+/// process under it, so two windows in one folder each find their own (never "the newest thread").
+/// Subagent threads (guardian…) are skipped. `skip` keeps files already known to be someone else's.
 pub fn thread_of(env: &Env, root: u32, since: SystemTime, skip: &mut HashSet<PathBuf>) -> Option<String> {
     // today and yesterday only: a session's thread file is created when it starts, and this looks while
     // it runs, so a window left open for days is the one case it would miss (SPEC-0.2.7 4.3c)
@@ -508,7 +508,7 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
         env.extend(wrapper);
         let (pairs, penv) = provider(&need(ctx, name, &settings, "sign-in file")?)?;
         for (k, v) in pairs {
-            if !(!model.is_empty() && k == "model") {
+            if model.is_empty() || k != "model" {
                 pre.extend(["-c".into(), format!("{k}={v}")]); // the profile's own model wins
             }
         }
@@ -539,7 +539,7 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
         if prepare {
             let persona = if ppath.is_empty() { String::new() } else { py::read_text(&ppath, false).map_err(crate::ReidError)? };
             let mut body = format!("{}\n", (persona.clone() + &memory::memory_block(ctx, cfg, prof).map_err(io)?).trim_matches('\n'));
-            if !(!persona.is_empty() && text(prof, "mode") == "replace") {
+            if persona.is_empty() || text(prof, "mode") != "replace" {
                 // add mode: Codex's own prompt first, untouched, then the persona and memory
                 let mut pa = pre.clone();
                 pa.extend(config_args(&args));

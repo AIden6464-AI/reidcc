@@ -718,7 +718,7 @@ impl Tui {
             for (r, line) in frame.iter().enumerate() {
                 out += &format!("\x1b[{};{}H{line}", y0 + r as i64 + 1, x0 + 1);
             }
-            if y0 + rows + 1 <= h {
+            if y0 + rows < h {
                 let t = if (i as i64) < dark { tag.to_string() } else { rep(" ", clen(tag)) };
                 out += &format!("\x1b[{};{}H{bg}{BRONZE}{t}{R}", y0 + rows + 1, x0 + art.cols - clen(tag));
             }

@@ -32,7 +32,7 @@ unsafe extern "system" fn found(_lf: *const LOGFONTW, _tm: *const TEXTMETRICW, _
 
 fn installed(dc: HDC, family: &str) -> bool {
     let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };
-    lf.lfCharSet = DEFAULT_CHARSET as u8;
+    lf.lfCharSet = DEFAULT_CHARSET;
     for (i, c) in family.encode_utf16().take(31).enumerate() {
         lf.lfFaceName[i] = c;
     }

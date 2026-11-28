@@ -78,7 +78,7 @@ pub fn set_title(env: &Env, cwd: &str, id: &str, ask: &str) {
                 format!("sessionID={id}"), "-d".into(), json!({"title": name}).to_string()];
     let _ = std::process::Command::new(&argv[0]).args(&argv[1..]).env_clear().envs(&env).current_dir(cwd)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW) // CREATE_NO_WINDOW
         .spawn(); // no wait: dropping the Child leaves it running
 }
 
@@ -231,36 +231,7 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
     Ok(Launch { argv, env, temps: vec![] })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn titles_are_the_first_line_cut_at_60_chars() {
-        assert_eq!(title("  Fix the tests\nthen push  "), "Fix the tests");
-        assert_eq!(title(""), "");
-        assert_eq!(title(&"é".repeat(70)), format!("{}…", "é".repeat(60)));
-        assert_eq!(title(&"x".repeat(60)), "x".repeat(60));
-    }
-
-    #[test]
-    fn turn_agent_sets_the_guards_and_keeps_a_replace_persona() {
-        let mut env = Env::new();
-        env.insert(CONFIG_CONTENT.into(), r#"{"model":"a/b","agent":{"reidcc":{"mode":"primary","prompt":"{file:p.md}"}}}"#.into());
-        turn_agent(&mut env, true);
-        let config: Value = serde_json::from_str(&env[CONFIG_CONTENT]).unwrap();
-        let agent = &config["agent"][TURN_AGENT];
-        assert_eq!(agent["permission"]["*"], "deny");
-        assert_eq!(agent["permission"]["read"], "allow");
-        assert_eq!(agent["prompt"], "{file:p.md}");
-        assert_eq!(config["model"], "a/b");
-        let mut env = Env::new();
-        turn_agent(&mut env, false);
-        let config: Value = serde_json::from_str(&env[CONFIG_CONTENT]).unwrap();
-        assert_eq!(config["agent"][TURN_AGENT]["permission"], json!({"bash": "deny", "task": "deny", "external_directory": "deny"}));
-        assert!(config["agent"][TURN_AGENT].get("prompt").is_none());
-    }
-}
 
 // ---------------------------------------------------------------- engine ---
 /// What the rest of Reidcc asks for (`engines::Engine`).
@@ -396,5 +367,36 @@ impl LineParser for Lines {
             }
             _ => vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_are_the_first_line_cut_at_60_chars() {
+        assert_eq!(title("  Fix the tests\nthen push  "), "Fix the tests");
+        assert_eq!(title(""), "");
+        assert_eq!(title(&"é".repeat(70)), format!("{}…", "é".repeat(60)));
+        assert_eq!(title(&"x".repeat(60)), "x".repeat(60));
+    }
+
+    #[test]
+    fn turn_agent_sets_the_guards_and_keeps_a_replace_persona() {
+        let mut env = Env::new();
+        env.insert(CONFIG_CONTENT.into(), r#"{"model":"a/b","agent":{"reidcc":{"mode":"primary","prompt":"{file:p.md}"}}}"#.into());
+        turn_agent(&mut env, true);
+        let config: Value = serde_json::from_str(&env[CONFIG_CONTENT]).unwrap();
+        let agent = &config["agent"][TURN_AGENT];
+        assert_eq!(agent["permission"]["*"], "deny");
+        assert_eq!(agent["permission"]["read"], "allow");
+        assert_eq!(agent["prompt"], "{file:p.md}");
+        assert_eq!(config["model"], "a/b");
+        let mut env = Env::new();
+        turn_agent(&mut env, false);
+        let config: Value = serde_json::from_str(&env[CONFIG_CONTENT]).unwrap();
+        assert_eq!(config["agent"][TURN_AGENT]["permission"], json!({"bash": "deny", "task": "deny", "external_directory": "deny"}));
+        assert!(config["agent"][TURN_AGENT].get("prompt").is_none());
     }
 }

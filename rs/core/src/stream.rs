@@ -464,7 +464,7 @@ fn spawn(ctx: &Ctx, turn: &Turn, prompt: &str, engine: &'static str, launch: &en
         .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn().map_err(engines::io)?;
     // the engine and everything it starts die with this process, however it ends: no orphan
     // holding a session the lock says is free
-    let job = crate::win::job_kill_on_close(child.as_raw_handle() as _);
+    let job = unsafe { crate::win::job_kill_on_close(child.as_raw_handle() as _) };
     let mut stderr = child.stderr.take().expect("piped");
     let tail = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -508,7 +508,7 @@ fn spawn(ctx: &Ctx, turn: &Turn, prompt: &str, engine: &'static str, launch: &en
     }
     let code = child.wait().map_err(engines::io)?.code().unwrap_or(1);
     if let Some(job) = job {
-        crate::win::job_kill(job); // anything the engine left running
+        unsafe { crate::win::job_kill(job) }; // anything the engine left running
     }
     let raw = tail.join().unwrap_or_default();
     if code != 0 && !failed {

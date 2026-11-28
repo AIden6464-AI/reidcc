@@ -8,7 +8,8 @@ use std::os::windows::io::AsRawHandle;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const ADDONS: [(&str, &str, Option<(&str, &str)>); 4] = [
+type Addon = (&'static str, &'static str, Option<(&'static str, &'static str)>);
+pub const ADDONS: [Addon; 4] = [
     ("slim", "slim_tools_addon.py", Some(("SLIM_LEVEL", "slim"))),
     ("ultra", "slim_tools_addon.py", Some(("SLIM_LEVEL", "ultra"))),
     ("optimize", "claude_optimizer_addon.py", None),
@@ -16,7 +17,7 @@ pub const ADDONS: [(&str, &str, Option<(&str, &str)>); 4] = [
 ];
 pub const CHOICES: [&str; 7] = ["slim", "ultra", "optimize", "capture", "slim+capture", "ultra+capture", "optimize+capture"];
 /// Codex's add-ons (SPEC-codex-proxy.md): its own scripts, and no optimize.
-pub const CODEX_ADDONS: [(&str, &str, Option<(&str, &str)>); 3] = [
+pub const CODEX_ADDONS: [Addon; 3] = [
     ("slim", "codex_slim_addon.py", Some(("SLIM_LEVEL", "slim"))),
     ("ultra", "codex_slim_addon.py", Some(("SLIM_LEVEL", "ultra"))),
     ("capture", "codex_capture_addon.py", None),
@@ -155,9 +156,9 @@ pub fn start(ctx: &Ctx, name: &str, plan: &Plan) -> R<Proxy> {
     cmd.args(["--listen-host", "127.0.0.1", "--listen-port", &port.to_string(), "-q"])
         .current_dir(&ctx.proxy_dir).env_clear().envs(&env).stdin(Stdio::null())
         .stdout(log.try_clone().map_err(crate::engines::io)?).stderr(log)
-        .creation_flags(0x0800_0000 | 0x0000_0004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW | windows_sys::Win32::System::Threading::CREATE_SUSPENDED); // CREATE_NO_WINDOW | CREATE_SUSPENDED
     let child = cmd.spawn().map_err(crate::engines::io)?;
-    let job = crate::win::job_kill_on_close(child.as_raw_handle() as _);
+    let job = unsafe { crate::win::job_kill_on_close(child.as_raw_handle() as _) };
     let mut px = Proxy { child, port, job, log_path };
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut exited = false;
@@ -183,7 +184,7 @@ pub fn start(ctx: &Ctx, name: &str, plan: &Plan) -> R<Proxy> {
 pub fn stop(px: Option<&mut Proxy>) {
     let Some(px) = px else { return };
     if let Some(job) = px.job.take() {
-        crate::win::job_kill(job);
+        unsafe { crate::win::job_kill(job) };
     } else {
         crate::win::kill_tree(px.child.id());
     }

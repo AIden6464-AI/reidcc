@@ -480,10 +480,11 @@ impl Drag {
             if !down || dx.abs().max(dy.abs()) < 16 { return None; }
             let group = &self.source.window;
             let app = group.app_handle();
-            let (Some(group_rect), Some((_, tiles))) = (rect(group), group_tiles(group, &self.source.panes)) else { return None };
-            let Some((_, tile)) = tiles.into_iter().find(|(pane, _)| *pane == id) else { return None };
+            let group_rect = rect(group)?;
+            let (_, tiles) = group_tiles(group, &self.source.panes)?;
+            let (_, tile) = tiles.into_iter().find(|(pane, _)| *pane == id)?;
             let from = tile.offset(group_rect.l, group_rect.t);
-            let Some(floating) = restore(app, id, from.offset(dx, dy)) else { return None };
+            let floating = restore(app, id, from.offset(dx, dy))?;
             self.excluded = self.source.panes.ids();
             remove_from_group(app, group, id);
             self.initial = from;
@@ -679,9 +680,12 @@ pub fn rig_of(app: &AppHandle, window: Window, leaf: &dyn Fn(u32) -> Option<Valu
     Some(json!({"layout": f.panes.to_json(leaf)?, "rect": [r.l, r.t, r.r, r.b]}))
 }
 
+/// A rig's frame and where each pane goes in it.
+type FramePlan = (Window, Vec<(i32, i32, i32, i32)>);
+
 /// A rig's frame at `at` (physical px, kept on screen), hidden, and where each pane goes in it (window
 /// coordinates, pane order). Main thread only.
-pub fn rig_frame(app: &AppHandle, saved: &Value, at: (i32, i32, i32, i32)) -> Option<(Window, Vec<(i32, i32, i32, i32)>)> {
+pub fn rig_frame(app: &AppHandle, saved: &Value, at: (i32, i32, i32, i32)) -> Option<FramePlan> {
     let n = rig_leaves(saved)?.len() as u32;
     let tree = Panes::from_json(saved, &mut (0..n))?;
     let at = Rect::from(at).inside(work_area(at.into()));

@@ -255,7 +255,9 @@ pub fn ignore_ctrl_c_while(on: bool) {
 // ------------------------------------------------------------------ job ---
 /// Put a suspended process in a kill-on-close Job Object, then resume it. mitmdump.exe starts
 /// python.exe; starting suspended means that child is born in the job too. Returns the job.
-pub fn job_kill_on_close(process: HANDLE) -> Option<HANDLE> {
+/// # Safety
+/// `process` must be a live process handle; the job owns the process tree from here on.
+pub unsafe fn job_kill_on_close(process: HANDLE) -> Option<HANDLE> {
     use windows_sys::Win32::System::JobObjects::*;
     #[link(name = "ntdll")]
     extern "system" {
@@ -280,7 +282,9 @@ pub fn job_kill_on_close(process: HANDLE) -> Option<HANDLE> {
     job
 }
 
-pub fn job_kill(job: HANDLE) {
+/// # Safety
+/// `job` must be a job handle from `job_kill_on_close`, and not used again after this.
+pub unsafe fn job_kill(job: HANDLE) {
     use windows_sys::Win32::System::JobObjects::TerminateJobObject;
     unsafe {
         TerminateJobObject(job, 0);
@@ -318,7 +322,7 @@ pub fn startfile(path: &str) {
 pub fn kill_tree(pid: u32) {
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()])
-        .creation_flags(0x0800_0000)
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
