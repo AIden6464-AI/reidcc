@@ -18,7 +18,8 @@ hitting a wall, going public, or outside voices. That's the "why".
 | 11-23 | SPEC-user-trial (+ results) | "act like there new users [...] what can be pushed more like a custom cli that sits on top" | run · 13/13 fixes done on dev, not released |
 | 11-23 | SPEC-agent-cli | the trial plus his Discord poll: "The agent cli that sits on top of agent clis" | idea · Reid command center, a separate app on top of Reidcc · outside reviews added 11-25 (Part 7: plumbing, what Reidcc needs) · command center replaced by SPEC-unified-interface |
 | 11-25 | SPEC-unified-interface (+ `.html` page) | Reid's Rev 4 blueprint: one GUI + TUI straight over Claude Code and Codex, no boss AI ("no NVIDIA SLI") | draft vision · Step 0 (Codex resume both ways) and Milestone 1 (reid --stream, Switch, OS locks; core + CLI) built on dev 11-25, hardened 74e8484; Milestone 2 decisions (Part 6) and a design-pass mock (`unified-interface/mock/`) in, awaiting Reid; next: Milestone 2 UI |
-| 11-27 | SPEC-0.2.6 | "The handoff.md that's not a full context switch this is 02.6" · "O and the opencode engine" · "Deterministic but [...] just shove the context it self around" | built on dev 11-27 · not released |
+| 11-27 | SPEC-0.2.6 | "The handoff.md that's not a full context switch this is 02.6" · "O and the opencode engine" · "Deterministic but [...] just shove the context it self around" | built on dev 11-27; shipped 2026-11-28 (`v0.2.6`) |
+| 11-28 | SPEC-0.3.0 | vision v1's last pieces (headless, the pod toggle, rigs' keys) plus the form work deferred out of 0.2.5, then plugin install and off | proposed |
 
 **Why it moved this way:** every step came from using Codex inside Reidcc and finding the gap with Claude
 (greyed fields, then the refused proxy). Once Codex came close to Claude, the next question was more
@@ -72,7 +73,7 @@ a post, a trial run with stand-in users.
 |---|---|---|---|
 | 11-17 | SPEC-proxy | the `proxy\claude-*.cmd` launchers turned into profile fields | built |
 | 11-21 | SPEC-plugins | "make ACA its own repo, make it a plugin, make a spec for plugins" | step 1 built; install / switch not built |
-| 11-22 | (palette §5) | "install plugins like in the settings and auto detect if it's codex or Claude" | not built; changes SPEC-plugins' "Codex: not yet" |
+| 11-22 | (palette §5) | "install plugins like in the settings and auto detect if it's codex or Claude" | goes into 0.3.0 (`SPEC-0.3.0.md` §5); changes SPEC-plugins' "Codex: not yet" |
 | 11-23 | SPEC-codex-proxy | thread 1 | built |
 
 ### 6. The name
@@ -82,13 +83,15 @@ they are "Reid's tools" (voice §1, 11-23).
 
 ## What's built and what's waiting
 
-- **Built and shipping:** the Rust app, Codex parity (sign-in, persona, memory, proxy), the form, the
-  gate and emblem openings, the repo / installer / updater, the site.
-- **Specced, waiting on Reid's pick:** the 13 trial fixes, the 8 review fixes, OpenCode, the TUI gaps,
-  plugin install / switch, the size rename, the Reddit post.
-- **Beta, built 11-23:** rigs (save a snapped frame, open it from medium).
-- **Ideas:** headless mode, the command center.
-- **0.2.7:** archive the built specs.
+- **Built and shipping:** the Rust app, Codex parity (sign-in, persona, memory, proxy), OpenCode and the
+  carried switch (0.2.6), the form, the gate and emblem openings, the repo / installer / updater, the site.
+- **Specced, waiting on Reid's pick:** plugin install / switch, headless run strips, the pod toggle, the TUI
+  gaps, the Reddit post. All of those are in `SPEC-0.3.0.md` except the TUI gaps and the Reddit post.
+- **Beta, built 11-23:** rigs (save a snapped frame, open it from medium); headless panes and a key per rig
+  wait for 0.3.0.
+- **Ideas:** the command center (a separate app).
+- **0.2.7:** cleanup under the hood (one engine interface, a typed profile model, `python/` and the tracked
+  test screenshots retired), then archive the built specs.
   > "keep rolling on SPEC-0.2.6 and save spec archiving for 0.2.7" (Reid, 2026-11-27)
 
 **Flag:** the things that block a public launch (trial fixes 1–4 are about an hour; the review fixes;

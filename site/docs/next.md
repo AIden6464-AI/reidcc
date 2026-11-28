@@ -11,7 +11,8 @@ and the tracked test screenshots retired. Nothing changes in how you use Reidcc.
 
 ## 0.3.0
 
-Planned.
+Vision v1 finished: headless run strips, the pod as a toggle and a key for medium, then the launcher
+form's cleanup and plugins you can install and switch off.
 
 ---
 
