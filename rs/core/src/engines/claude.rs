@@ -312,6 +312,9 @@ mod tests {
     fn a_preview_writes_no_temp_files() {
         // SPEC-0.2.7 4.3: the launcher checks a profile as you type; that must not write settings or
         // prompt files it then deletes
+        if find_claude().is_err() {
+            return; // CI has no Claude Code; the zero-temp preview is checked where it is installed
+        }
         let home = std::env::temp_dir().join(format!("reid_preview_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("p.md"), "# persona").unwrap();
