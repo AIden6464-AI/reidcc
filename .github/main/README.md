@@ -17,7 +17,7 @@ up. Every session shows where it is, which profile is running, and how much cont
 
 **Status:** Windows 10 and 11 · **beta** (everything is) ·
 [download the latest release](https://github.com/AIden6464-AI/reidcc/releases/latest) ·
-[website and docs](https://aiden6464-ai.github.io/reidcc/)
+[website and docs](https://reid.reddev44.cv/)
 
 <p align="center">
   <img src="docs/launcher.png" alt="Reidcc launcher" width="900" />
