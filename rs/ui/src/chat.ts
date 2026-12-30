@@ -292,15 +292,19 @@ async function changedBlock(reply: HTMLElement): Promise<void> {
   keep(() => reply.insertBefore(box, reply.querySelector(".meta")));
 }
 
+function openHandoff(): void {
+  void invoke("chat_handoff", { id }).catch((e) => showNote("handoff", String(e), []));
+}
+
 function divider(from: string, to: string): HTMLElement {
   const d = el("div", "switch");
   const link = el("button", "link", ".reid/handoff.md");
-  link.onclick = () => invoke("chat_handoff", { id });
+  link.onclick = () => openHandoff();
   d.append(el("span", "", `switch · ${engine(from)} → ${engine(to)}`), el("span", "t3", "·"), link);
   keep(() => col.append(d));
   $("hsec").hidden = false;
   const h = el("button", "link", "open");
-  h.onclick = () => invoke("chat_handoff", { id });
+  h.onclick = () => openHandoff();
   const row = el("div", "kv");
   row.append(el("span", "", `${from} → ${to}`), el("span", "r t3"), h);
   $("handoff").replaceChildren(row);

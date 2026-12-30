@@ -27,6 +27,17 @@ const CORE_TOOLS: [&str; 6] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"];
 const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 
 // ------------------------------------------------------- python strings ---
+fn open_memory(ctx: &Ctx, cfg: &Obj, prof: Option<&Obj>) -> String {
+    let path = memory_path(ctx, cfg, prof);
+    if let Err(e) = reidcc::memory::ensure_file(&path) {
+        return format!("Can't make the memory file ({e}).");
+    }
+    match crate::open_file(&path) {
+        Ok(()) => "Memory open in your editor. The next session picks it up.".into(),
+        Err(e) => e,
+    }
+}
+
 fn clen(s: &str) -> i64 {
     s.chars().count() as i64
 }
@@ -472,10 +483,7 @@ impl Tui {
                 }
                 "w" => self.pick_dir()?,
                 "m" => {
-                    self.msg = match crate::open_file(&memory_path(self.ctx, &cfg, None)) {
-                        Ok(()) => "Memory open in your editor. The next session picks it up.".into(),
-                        Err(e) => e,
-                    };
+                    self.msg = open_memory(self.ctx, &cfg, None);
                 }
                 _ => {}
             }
@@ -921,10 +929,7 @@ impl Tui {
                     }
                 }
                 "m" => {
-                    self.msg = match crate::open_file(&memory_path(ctx, &cfg, Some(&p))) {
-                        Ok(()) => "Memory open in your editor. The next session picks it up.".into(),
-                        Err(e) => e,
-                    };
+                    self.msg = open_memory(ctx, &cfg, Some(&p));
                 }
                 "enter" => {
                     let f = FIELDS[i];

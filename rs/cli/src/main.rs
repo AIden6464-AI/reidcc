@@ -197,7 +197,9 @@ fn run(ctx: &'static Ctx, mut args: Vec<String>) -> R<i32> {
             return Ok(0);
         }
         "--mem" => {
-            open_file(&memory_path(ctx, &cfg, None)).map_err(reidcc::ReidError)?;
+            let path = memory_path(ctx, &cfg, None);
+            reidcc::memory::ensure_file(&path).map_err(|e| reidcc::ReidError(format!("Can't make the memory file ({e}).")))?;
+            open_file(&path).map_err(reidcc::ReidError)?;
             return Ok(0);
         }
         _ => {}

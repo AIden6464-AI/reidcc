@@ -658,7 +658,12 @@ impl Model {
     pub fn open_memory(&mut self) {
         if let Some(cfg) = self.cfg() {
             let p = self.current.as_ref().and_then(|c| profiles(&cfg).get(c)).and_then(Value::as_object).cloned();
-            self.open_path(&reidcc::memory_path(&self.ctx, &cfg, p.as_ref()));
+            let path = reidcc::memory_path(&self.ctx, &cfg, p.as_ref());
+            if let Err(e) = reidcc::memory::ensure_file(&path) {
+                self.push(say(format!("Can't make the memory file ({e})."), "error", &[], None));
+                return;
+            }
+            self.open_path(&path);
         }
     }
 
