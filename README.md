@@ -14,7 +14,7 @@
 Reidcc is a launcher built on Claude Code, Codex and OpenCode for people who want things simple. Pick a folder and a profile and you are coding in seconds, with your persona, long-term memory and settings already set up. Every session shows where it is, which profile is running, and how much context and limit you have used. Its request proxy (`proxy`) lives here too; its memory system, ACA, is a plugin with its own repo.
 
 **Status:** Windows 10 and 11 · **beta** (everything is) · installer and self-updates from
-[Releases](https://github.com/AIden6464-AI/reidcc/releases/latest) · **docs:** [aiden6464-ai.github.io/reidcc](https://aiden6464-ai.github.io/reidcc/) (built from `site\`).
+[Releases](https://github.com/AIden6464-AI/reidcc/releases/latest) · **docs:** [reid.reddev44.cv](https://reid.reddev44.cv/) (built from `site\`).
 
 **Branches:** `dev` (this one) has everything: specs, vision, the Python art tools, proxy, tests. ACA moved to its own repo.
 [`main`](https://github.com/AIden6464-AI/reidcc/tree/main) is the user-facing subset, rebuilt from
