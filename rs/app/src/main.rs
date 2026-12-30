@@ -203,7 +203,7 @@ fn action(app: AppHandle, st: S, name: String) -> Vec<Op> {
         "login_done" => m.login_done(),
         "commit_folder" => m.commit_folder(),
         "open_memory" => m.open_memory(),
-        "open_config" => model::open_file(&m.ctx.config),
+        "open_config" => m.open_config(),
         n if n.starts_with("delete:") => m.really_delete(&n["delete:".len()..]),
         _ => {}
     }

@@ -362,7 +362,7 @@ pub fn chat_handoff(chats: State<Chats>, id: u32) -> Result<(), String> {
     let c = chats.get(id)?;
     let p = py::join(&c.folder, &[reidcc::handoff::DIR, "handoff.md"]);
     if py::exists(&p) {
-        crate::model::open_file(&p);
+        let _ = crate::model::open_file(&p);
     }
     Ok(())
 }

@@ -292,7 +292,7 @@ class App {
 
     // 2. profile: list on the left, the selected profile's fields on the right
     const panel = el("div");
-    panel.style.cssText = "display:flex;margin-top:12px;flex:1 0 auto;min-height:0";
+    panel.style.cssText = "display:flex;margin-top:12px;flex:1 1 auto;min-height:0;overflow:auto";
     panel.classList.add("fpanel");
     this.buildProfileList(panel);
     const div = el("div");
@@ -305,7 +305,7 @@ class App {
     const h = el("div", "hair");
     h.style.marginTop = "10px";
     const act = el("div");
-    act.style.cssText = "display:flex;margin:10px 0 4px;flex:0 1 34px;min-height:0;overflow:hidden";
+    act.style.cssText = "display:flex;margin:10px 0 4px;flex:none;min-height:34px";
     const spacer = el("div");
     spacer.style.flex = "1";
     this.bGo = button("open gate", () => this.go(false), true);

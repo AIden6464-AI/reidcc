@@ -428,9 +428,13 @@ impl Model {
         };
         if let Some(e) = error {
             r.ready = false;
-            r.status = s("not ready");
+            r.status = profile::missing_engine_status(&e).unwrap_or_else(|| s("not ready"));
             r.preview = e.clone();
             self.push(Op::Refresh(Box::new(r)));
+            // The command row can sit below the fold on a short window; the message bar stays on screen.
+            if self.not_ready.as_deref() != Some(e.as_str()) {
+                self.push(say(e.clone(), "error", &[], None));
+            }
             // Look again on our own: e.g. Claude Code mid-update, or reid.json fixed in an editor.
             self.push(Op::Recheck);
             self.not_ready = Some(e);
@@ -645,7 +649,7 @@ impl Model {
 
     pub fn open_persona(&mut self, persona: &str) {
         if !persona.is_empty() && persona != NO_PERSONA {
-            open_file(&self.ctx.resolve(persona));
+            self.open_path(&self.ctx.resolve(persona));
         } else {
             self.push(say("This profile has no persona.", "quiet", &[], Some(3.0)));
         }
@@ -654,7 +658,17 @@ impl Model {
     pub fn open_memory(&mut self) {
         if let Some(cfg) = self.cfg() {
             let p = self.current.as_ref().and_then(|c| profiles(&cfg).get(c)).and_then(Value::as_object).cloned();
-            open_file(&reidcc::memory_path(&self.ctx, &cfg, p.as_ref()));
+            self.open_path(&reidcc::memory_path(&self.ctx, &cfg, p.as_ref()));
+        }
+    }
+
+    pub fn open_config(&mut self) {
+        self.open_path(&self.ctx.config.clone());
+    }
+
+    fn open_path(&mut self, path: &str) {
+        if let Err(e) = open_file(path) {
+            self.push(say(e, "error", &[], None));
         }
     }
 
@@ -691,15 +705,7 @@ fn set_profile(cfg: &mut Obj, name: &str, p: Obj) {
     profiles_mut(cfg).insert(s(name), Value::Object(p));
 }
 
-/// reid.py's open_file: $EDITOR if set, else the file's default program.
-pub fn open_file(path: &str) {
-    match std::env::var("EDITOR") {
-        Ok(ed) if !ed.is_empty() => {
-            let (ed, path) = (ed, path.to_string());
-            std::thread::spawn(move || {
-                let _ = std::process::Command::new(ed).arg(path).status();
-            });
-        }
-        _ => reidcc::win::startfile(path),
-    }
+/// $EDITOR if set, else the file's default program, else Notepad. Errors come back to the screen.
+pub fn open_file(path: &str) -> Result<(), String> {
+    reidcc::win::open_text_file(path, false)
 }

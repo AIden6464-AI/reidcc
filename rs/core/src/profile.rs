@@ -154,6 +154,19 @@ pub fn signin_files(ctx: &Ctx, engine: &str) -> Vec<String> {
     out
 }
 
+/// Footer words when `check` failed because that engine isn't on PATH.
+pub fn missing_engine_status(error: &str) -> Option<String> {
+    if error.contains("Can't find Claude Code") {
+        Some("Claude Code not installed".into())
+    } else if error.contains("Can't find Codex") {
+        Some("Codex not installed".into())
+    } else if error.contains("Can't find OpenCode") {
+        Some("OpenCode not installed".into())
+    } else {
+        None
+    }
+}
+
 /// Can this profile start here? (error, command preview, what's on: persona/memory). Shared by
 /// the launcher and the TUI so both show the same `ready · persona + memory` and preview.
 pub fn check(ctx: &Ctx, cfg: &Obj, name: &str, cwd: &str) -> (Option<String>, String, Vec<&'static str>) {
@@ -209,5 +222,16 @@ mod tests {
     fn a_profile_that_is_not_an_object_is_named_not_loaded() {
         let bad = Profile::new("main", &serde_json::json!(3)).unwrap_err();
         assert!(bad.contains("main") && bad.contains("object"), "{bad}");
+    }
+
+    #[test]
+    fn a_missing_engine_is_named_in_the_status() {
+        assert_eq!(missing_engine_status("Can't find Claude Code. If it's updating, this clears in a moment; otherwise install it.").as_deref(),
+                   Some("Claude Code not installed"));
+        assert_eq!(missing_engine_status("Can't find Codex. Install it (npm install -g @openai/codex), then try again.").as_deref(),
+                   Some("Codex not installed"));
+        assert_eq!(missing_engine_status("Can't find OpenCode. Install it (npm install -g @opencode/cli), then try again.").as_deref(),
+                   Some("OpenCode not installed"));
+        assert_eq!(missing_engine_status("Can't find that folder. It may have moved."), None);
     }
 }

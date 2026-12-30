@@ -309,12 +309,69 @@ pub fn pid_alive(pid: u32) -> bool {
 }
 
 // ---------------------------------------------------------------- shell ---
-/// os.startfile: open with the file's default program.
-pub fn startfile(path: &str) {
+/// os.startfile: open with the file's default program. True when Windows started a handler.
+pub fn startfile(path: &str) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let (op, p) = (wide("open"), wide(path));
-    unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), p.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    let rc = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), p.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    rc as isize > 32
+}
+
+/// The program Windows would use to open this file, if the extension has one.
+fn associated_exe(path: &str) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE};
+    let ext = std::path::Path::new(path).extension()?.to_str()?;
+    let assoc = wide(&format!(".{ext}"));
+    let mut len = 0u32;
+    unsafe {
+        AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, assoc.as_ptr(), std::ptr::null(), std::ptr::null_mut(), &mut len);
+    }
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    let hr = unsafe {
+        AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, assoc.as_ptr(), std::ptr::null(), buf.as_mut_ptr(), &mut len)
+    };
+    if hr != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let exe = String::from_utf16_lossy(&buf[..end]);
+    // Unassociated types resolve to OpenWith.exe, which is the "can't open this file" dialog, not an editor.
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(&exe);
+    if exe.is_empty() || name.eq_ignore_ascii_case("openwith.exe") { None } else { Some(exe) }
+}
+
+fn notepad_path() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let notepad = crate::py::join(&root, &["System32", "notepad.exe"]);
+    if crate::py::exists(&notepad) { notepad } else { "notepad.exe".into() }
+}
+
+fn open_with_notepad(path: &str) -> Result<(), String> {
+    std::process::Command::new(notepad_path()).arg(path).spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Can't open {path} in Notepad: {e}"))
+}
+
+/// Open a text file Reidcc edits: `$EDITOR` if set, else the default program, else Notepad.
+/// `wait` is for a terminal editor launched from the TUI or CLI, which needs the console back.
+pub fn open_text_file(path: &str, wait: bool) -> Result<(), String> {
+    if !crate::py::exists(path) {
+        return Err(format!("Can't find {path}."));
+    }
+    if let Some(editor) = std::env::var("EDITOR").ok().filter(|e| !e.is_empty()) {
+        let mut cmd = std::process::Command::new(&editor);
+        cmd.arg(path);
+        let started = if wait { cmd.status().map(|_| ()) } else { cmd.spawn().map(|_| ()) };
+        return started.map_err(|e| format!("Can't open {path} with {editor}: {e}"));
+    }
+    if associated_exe(path).is_some() && startfile(path) {
+        return Ok(());
+    }
+    open_with_notepad(path)
 }
 
 /// End a process and everything under it, the way closing a Windows Terminal tab does. Used wherever
@@ -328,7 +385,7 @@ pub fn kill_tree(pid: u32) {
 
 #[cfg(test)]
 mod holder_tests {
-    use super::file_holders;
+    use super::{associated_exe, file_holders, open_text_file};
 
     #[test]
     fn a_file_open_in_this_process_is_reported_by_restart_manager() {
@@ -338,5 +395,27 @@ mod holder_tests {
         assert!(holders.contains(&std::process::id()), "holders: {holders:?}");
         drop(held);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_missing_text_file_is_an_error_not_a_silent_open() {
+        let path = std::env::temp_dir().join(format!("reid_missing_{}.md", std::process::id()));
+        let err = open_text_file(&path.to_string_lossy(), false).unwrap_err();
+        assert!(err.contains("Can't find"), "{err}");
+    }
+
+    #[test]
+    fn txt_has_a_windows_open_handler() {
+        let path = std::env::temp_dir().join("reid_assoc.txt");
+        assert!(associated_exe(&path.to_string_lossy()).is_some());
+    }
+
+    #[test]
+    fn openwith_is_not_treated_as_an_editor() {
+        let path = std::env::temp_dir().join("reid_assoc.reidcc-no-open");
+        if let Some(exe) = associated_exe(&path.to_string_lossy()) {
+            let name = exe.rsplit(['\\', '/']).next().unwrap_or(&exe);
+            assert!(!name.eq_ignore_ascii_case("openwith.exe"), "{exe}");
+        }
     }
 }
