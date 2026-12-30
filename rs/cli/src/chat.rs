@@ -748,7 +748,9 @@ impl Chat {
     fn open_handoff(&mut self) {
         let path = Path::new(&self.folder).join(reidcc::handoff::DIR).join("handoff.md");
         if path.exists() {
-            crate::open_file(&path.to_string_lossy());
+            if let Err(e) = crate::open_file(&path.to_string_lossy()) {
+                self.flash = e;
+            }
         } else {
             self.flash = "No handoff here yet.".into();
         }

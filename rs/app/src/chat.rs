@@ -120,11 +120,18 @@ pub async fn chat_open(app: AppHandle, st: crate::S<'_>, chats: State<'_, Chats>
     chats.map.lock().unwrap().insert(id, Arc::new(Chat {
         folder, profile, turn: Mutex::new(None), stopped: AtomicBool::new(false), before: Mutex::new(None), terminal: Mutex::new(None),
     }));
-    if let Err(e) = wb.build() {
-        chats.map.lock().unwrap().remove(&id);
-        let mut m = st.m.lock().unwrap();
-        m.ops.push(Op::Say { text: format!("Couldn't open the chat window ({e})."), kind: "error".into(), actions: vec![], seconds: None, focus: None });
-        return Ok(m.take());
+    match wb.build() {
+        Ok(w) => {
+            if let Ok(h) = w.hwnd() {
+                crate::sizes::fit_visible(h.0 as isize, (l, t, r, b));
+            }
+        }
+        Err(e) => {
+            chats.map.lock().unwrap().remove(&id);
+            let mut m = st.m.lock().unwrap();
+            m.ops.push(Op::Say { text: format!("Couldn't open the chat window ({e})."), kind: "error".into(), actions: vec![], seconds: None, focus: None });
+            return Ok(m.take());
+        }
     }
     Ok(vec![])
 }
@@ -361,8 +368,8 @@ pub fn chat_focus(app: AppHandle, sessions: State<crate::session::Sessions>, cha
 pub fn chat_handoff(chats: State<Chats>, id: u32) -> Result<(), String> {
     let c = chats.get(id)?;
     let p = py::join(&c.folder, &[reidcc::handoff::DIR, "handoff.md"]);
-    if py::exists(&p) {
-        crate::model::open_file(&p);
+    if !py::exists(&p) {
+        return Err("No handoff here yet.".into());
     }
-    Ok(())
+    crate::model::open_file(&p)
 }

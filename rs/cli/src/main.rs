@@ -33,24 +33,20 @@ Inside a session:
                               is kept: press r there to resume it, with any profile.
     /exit                     leave as usual, back to your shell.
 
-Profile fields (reid.json): engine (claude | codex), model, settings, persona, mode, memory,
+Profile fields (reid.json): engine (claude | codex | opencode), model, settings, persona, mode, memory,
 safe, args, env, plus tools, mcp, no_chrome, no_connectors, settings_json. A codex profile
-starts Codex with the same persona, memory and sign-in fields.
+starts Codex with the same persona, memory and sign-in fields. An OpenCode profile uses
+OpenCode's own setup, with the same persona and memory.
 
 Relative paths in reid.json resolve against the Reidcc folder, so moving it (or the drive
 letter changing) doesn't break anything.
 
-Docs: https://aiden6464-ai.github.io/reidcc/docs/cli"#;
+Docs: https://reid.reddev44.cv/docs/cli"#;
 
 const NO_GUI: &str = "Can't find Reidcc.exe next to reid.exe. reid --tui opens the TUI.";
 
-pub fn open_file(path: &str) {
-    match std::env::var("EDITOR").ok().filter(|e| !e.is_empty()) {
-        Some(editor) => {
-            let _ = std::process::Command::new(editor).arg(path).status();
-        }
-        None => reidcc::win::startfile(path),
-    }
+pub fn open_file(path: &str) -> Result<(), String> {
+    reidcc::win::open_text_file(path, true)
 }
 
 fn main() {
@@ -197,11 +193,13 @@ fn run(ctx: &'static Ctx, mut args: Vec<String>) -> R<i32> {
         }
         "--stream" => return stream(ctx, &cfg, &args[1..]),
         "--edit" => {
-            open_file(&ctx.config);
+            open_file(&ctx.config).map_err(reidcc::ReidError)?;
             return Ok(0);
         }
         "--mem" => {
-            open_file(&memory_path(ctx, &cfg, None));
+            let path = memory_path(ctx, &cfg, None);
+            reidcc::memory::ensure_file(&path).map_err(|e| reidcc::ReidError(format!("Can't make the memory file ({e}).")))?;
+            open_file(&path).map_err(reidcc::ReidError)?;
             return Ok(0);
         }
         _ => {}
@@ -420,5 +418,12 @@ mod tests {
         for (a, b) in [("main", "do X"), ("main", "-c"), ("ab", "ba"), ("review", "rvwiee"), ("main", "mainly")] {
             assert!(!one_edit(a, b), "{a} / {b}");
         }
+    }
+
+    #[test]
+    fn help_lists_opencode_and_the_current_docs() {
+        assert!(super::HELP.contains("claude | codex | opencode"), "{}", super::HELP);
+        assert!(super::HELP.contains("https://reid.reddev44.cv/docs/cli"), "{}", super::HELP);
+        assert!(!super::HELP.contains("aiden6464-ai.github.io"), "{}", super::HELP);
     }
 }

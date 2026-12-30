@@ -90,11 +90,33 @@ fn inside(r: (i32, i32, i32, i32), work: (i32, i32, i32, i32)) -> (i32, i32, i32
 pub fn session_rect(launcher: (i32, i32, i32, i32), scale: f64) -> (i32, i32, i32, i32) {
     let (fw, fh) = main_size();
     let (w, h) = ((launcher.2 - launcher.0).max((fw * scale) as i32), (launcher.3 - launcher.1).max((fh * scale) as i32));
-    if (w, h) == (launcher.2 - launcher.0, launcher.3 - launcher.1) {
-        return launcher;
+    let r = if (w, h) == (launcher.2 - launcher.0, launcher.3 - launcher.1) {
+        launcher
+    } else {
+        let (cx, cy) = ((launcher.0 + launcher.2) / 2, (launcher.1 + launcher.3) / 2);
+        (cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h)
+    };
+    inside(r, work_area(launcher))
+}
+
+/// Put a borderless window's visible frame on `target`, then keep that frame inside the work area.
+pub fn fit_visible(hwnd: isize, target: (i32, i32, i32, i32)) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    let (l, t, r, b) = target;
+    let (wl, wt, wr, wb) = crate::gate::window_rect(hwnd as _);
+    let (fl, ft, fr, fb) = crate::session::visible_rect(hwnd);
+    let (x, y) = (l - (fl - wl), t - (ft - wt));
+    let (cx, cy) = ((r - l) + (fl - wl) + (wr - fr), (b - t) + (ft - wt) + (wb - fb));
+    unsafe { SetWindowPos(hwnd as _, std::ptr::null_mut(), x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE) };
+    let vis = crate::session::visible_rect(hwnd);
+    let fit = on_screen(vis);
+    if fit != vis {
+        let (wl, wt, wr, wb) = crate::gate::window_rect(hwnd as _);
+        let (fl, ft, fr, fb) = vis;
+        let (x, y) = (fit.0 - (fl - wl), fit.1 - (ft - wt));
+        let (cx, cy) = ((fit.2 - fit.0) + (fl - wl) + (wr - fr), (fit.3 - fit.1) + (ft - wt) + (wb - fb));
+        unsafe { SetWindowPos(hwnd as _, std::ptr::null_mut(), x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE) };
     }
-    let (cx, cy) = ((launcher.0 + launcher.2) / 2, (launcher.1 + launcher.3) / 2);
-    inside((cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h), work_area(launcher))
 }
 
 /// The window rect (`from`, Windows' invisible edges included) grown by `dw` x `dh`, its visible frame
@@ -279,6 +301,14 @@ mod tests {
         assert_eq!(r, (920, 160, 1920, 1040));
         let r = inside((-50, 10, 950, 890), work);
         assert_eq!(r.0, 0);
+    }
+
+    #[test]
+    fn a_session_opens_inside_the_work_area() {
+        let r = session_rect((0, 40, 1024, 768), 1.0);
+        let fit = on_screen(r);
+        assert_eq!(r, fit, "session rect {r:?} should already sit on the work area {fit:?}");
+        assert!(r.3 <= fit.3 && r.1 >= fit.1);
     }
 
     #[test]

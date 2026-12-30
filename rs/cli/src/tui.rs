@@ -27,6 +27,17 @@ const CORE_TOOLS: [&str; 6] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"];
 const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 
 // ------------------------------------------------------- python strings ---
+fn open_memory(ctx: &Ctx, cfg: &Obj, prof: Option<&Obj>) -> String {
+    let path = memory_path(ctx, cfg, prof);
+    if let Err(e) = reidcc::memory::ensure_file(&path) {
+        return format!("Can't make the memory file ({e}).");
+    }
+    match crate::open_file(&path) {
+        Ok(()) => "Memory open in your editor. The next session picks it up.".into(),
+        Err(e) => e,
+    }
+}
+
 fn clen(s: &str) -> i64 {
     s.chars().count() as i64
 }
@@ -472,8 +483,7 @@ impl Tui {
                 }
                 "w" => self.pick_dir()?,
                 "m" => {
-                    crate::open_file(&memory_path(self.ctx, &cfg, None));
-                    self.msg = "Memory open in your editor. The next session picks it up.".into();
+                    self.msg = open_memory(self.ctx, &cfg, None);
                 }
                 _ => {}
             }
@@ -583,8 +593,9 @@ impl Tui {
                               self.help("↵ open gate · r resume · c chat · e edit · n new · x delete · d default · m memory · q quit"),
                               self.help(help2),
                               String::new()];
-        let status = if error.is_some() { "not ready".to_string() }
-                     else if have.is_empty() { "ready".to_string() }
+        let status = if let Some(e) = &error {
+                         profile::missing_engine_status(e).unwrap_or_else(|| "not ready".to_string())
+                     } else if have.is_empty() { "ready".to_string() }
                      else { format!("ready · {}", have.join(" + ")) };
         // the status bar (SPEC-one-look Part 2): where on the left, the state (and an update) on the right
         let folder = self.cwd.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().filter(|s| !s.is_empty())
@@ -909,13 +920,17 @@ impl Tui {
                 "down" | "j" => i = (i + 1) % FIELDS.len(),
                 "o" => {
                     if !persona.is_empty() && py::exists(&ctx.resolve(&persona)) {
-                        crate::open_file(&ctx.resolve(&persona));
-                        self.msg = "Persona open in your editor. Every session reads it fresh.".into();
+                        self.msg = match crate::open_file(&ctx.resolve(&persona)) {
+                            Ok(()) => "Persona open in your editor. Every session reads it fresh.".into(),
+                            Err(e) => e,
+                        };
                     } else {
                         self.msg = "This profile has no persona.".into();
                     }
                 }
-                "m" => crate::open_file(&memory_path(ctx, &cfg, Some(&p))),
+                "m" => {
+                    self.msg = open_memory(ctx, &cfg, Some(&p));
+                }
                 "enter" => {
                     let f = FIELDS[i];
                     if cx && claude_only_field(f) && !field_on(&p, f) {

@@ -129,6 +129,9 @@ pub fn login_cached(ctx: &Ctx) -> Option<String> {
 }
 
 pub fn login_label(ctx: &Ctx) -> String {
+    if find_codex().is_err() {
+        return format!("{LOGIN} · not installed");
+    }
     format!("{LOGIN} · {}", login_cached(ctx).unwrap_or_else(|| "checking…".into()))
 }
 
@@ -566,6 +569,15 @@ pub fn build(ctx: &Ctx, cfg: &Obj, name: &str, prof: &Obj, extra: &[String], cwd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_label_says_not_installed_when_codex_is_missing() {
+        if find_codex().is_ok() {
+            return;
+        }
+        let ctx = Ctx::at(&std::env::temp_dir().to_string_lossy());
+        assert_eq!(login_label(&ctx), "codex login · not installed");
+    }
 
     #[test]
     fn thread_left_finds_the_one_unheld_thread_in_the_folder() {

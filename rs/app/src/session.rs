@@ -206,14 +206,7 @@ impl Sessions {
             Ok(w) => {
                 // Line its visible frame up with the launcher's exactly (the window rect has invisible edges).
                 if let Ok(h) = w.hwnd() {
-                    let h = h.0 as isize;
-                    let (wl, wt, wr, wb) = crate::gate::window_rect(h as _);
-                    let (fl, ft, fr, fb) = visible_rect(h);
-                    let (x, y) = (l - (fl - wl), t - (ft - wt));
-                    let (cx, cy) = ((r - l) + (fl - wl) + (wr - fr), (b - t) + (ft - wt) + (wb - fb));
-                    unsafe {
-                        windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(h as _, std::ptr::null_mut(), x, y, cx, cy, 0x0004 | 0x0010);
-                    }
+                    crate::sizes::fit_visible(h.0 as isize, (l, t, r, b));
                 }
                 let mut view = tauri::webview::WebviewBuilder::new(format!("{PANE}{id}"), tauri::WebviewUrl::App(format!("session.html?id={id}").into()))
                     .background_color(CANVAS);
