@@ -35,17 +35,17 @@ export default async () => {
   return defineConfig({
     title: "Reidcc",
     description: "Folder. Profile. Gate. A launcher for Claude Code and Codex.",
-    base: "/reidcc/",
+    base: "/",
     lang: "en",
     appearance: "force-dark",
     cleanUrls: true,
     lastUpdated: false,
     markdown: { container: { tipLabel: "note", infoLabel: "note", warningLabel: "warning", dangerLabel: "warning", detailsLabel: "details" } },
     head: [
-      ["link", { rel: "icon", type: "image/png", href: "/reidcc/favicon.png" }],
+      ["link", { rel: "icon", type: "image/png", href: "/favicon.png" }],
       ["meta", { property: "og:title", content: "Reidcc" }],
       ["meta", { property: "og:description", content: "Folder. Profile. Gate." }],
-      ["meta", { property: "og:image", content: "https://aiden6464-ai.github.io/reidcc/og.png" }],
+      ["meta", { property: "og:image", content: "https://reid.reddev44.cv/og.png" }],
       ["meta", { name: "theme-color", content: "#040404" }],
     ],
     themeConfig: {
